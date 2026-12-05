@@ -77,7 +77,7 @@ async function fixture(account = true) {
     () => {},
     () => {},
   );
-  cloud.client.auth.stopAutoRefresh();
+  cloud.client?.auth.stopAutoRefresh();
   if (account) {
     cloud.identity = { id: owner, email: "fixture@example.invalid" };
     cloud.settings = { user_id: owner, generation };
@@ -91,7 +91,7 @@ async function fixture(account = true) {
     m,
     async close() {
       clearTimeout(cloud.timer);
-      cloud.client.auth?.stopAutoRefresh?.();
+      cloud.client?.auth?.stopAutoRefresh?.();
       backend.fail = false;
       await disk.flushPending();
     },

@@ -1177,6 +1177,41 @@ button.primary:hover {
   transform: translateX(-100%);
   animation: shimmer 1.4s var(--ease) infinite;
 }
+/* Title page placeholder: same shapes as the page it turns into. */
+.skeleton {
+  position: relative;
+  display: block;
+  overflow: hidden;
+  height: 14px;
+  margin: 12px 0;
+  border-radius: var(--radius-s);
+  background: var(--raised);
+}
+.skeleton.short {
+  width: 60%;
+}
+.skeleton-actions {
+  display: flex;
+  gap: 10px;
+  margin-bottom: 22px;
+}
+.skeleton.pill {
+  width: 168px;
+  height: 44px;
+  margin: 0;
+  border-radius: var(--pill);
+}
+.skeleton.pill.short {
+  width: 128px;
+}
+.skeleton::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(100deg, #fff0 30%, #ffffff0f 50%, #fff0 70%);
+  transform: translateX(-100%);
+  animation: shimmer 1.4s var(--ease) infinite;
+}
 @keyframes shimmer {
   to {
     transform: translateX(100%);
@@ -1896,7 +1931,8 @@ kbd {
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .cover:has(img:not(.loaded):not(.failed))::after {
+  .cover:has(img:not(.loaded):not(.failed))::after,
+  .skeleton::after {
     display: none;
   }
   .poster:hover .cover,
