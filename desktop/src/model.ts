@@ -203,6 +203,43 @@ export const nextThreshold = (duration: number, credits?: number) =>
     ? credits
     : Math.max(0, duration - Math.max(5, Math.min(30, duration * 0.02)));
 
+// Forgets watch history: everything, or one title. An episode takes the rest of
+// its series with it, so the series leaves Continue Watching instead of falling
+// back to an older episode. Returns the titles whose progress is gone, for sync.
+export function forgetHistory(state: Snapshot, target?: Media): Media[] {
+  const byID = new Map(state.media.map((m) => [m.id, m]));
+  const series =
+    target?.kind === "series"
+      ? target.providerID
+      : target?.kind === "episode"
+        ? target.seriesID
+        : undefined;
+  const ids = Object.keys(state.progress).filter((id) => {
+    if (!target || id === target.id) return true;
+    const other = byID.get(id);
+    return (
+      !!series &&
+      other?.kind === "episode" &&
+      other.sourceID === target.sourceID &&
+      other.seriesID === series
+    );
+  });
+  if (!target) {
+    state.followedSeries = {};
+    state.newEpisodeIDs = [];
+  } else if (series && state.followedSeries)
+    delete state.followedSeries[target.sourceID + ":" + series];
+  const gone = new Set(ids),
+    saved = new Set(state.favorites);
+  const removed = ids.map((id) => byID.get(id)).filter((m): m is Media => !!m);
+  for (const id of ids) delete state.progress[id];
+  // Synced placeholders only carry progress; keep the ones still on the watchlist.
+  state.media = state.media.filter(
+    (m) => !(m.id.startsWith("cloud:") && gone.has(m.id) && !saved.has(m.id)),
+  );
+  return removed;
+}
+
 // Completed progress remains in the library so a series stays followed.
 export function episodeChanges(
   state: Snapshot,

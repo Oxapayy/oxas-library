@@ -240,6 +240,14 @@ private struct PosterWall: View {
 struct MediaActions: View {
     @Environment(AppStore.self) private var store
     let media: Media
+    private var hasHistory: Bool {
+        if store.state.progress[media.id] != nil { return true }
+        guard media.kind == .series else { return false }
+        return store.state.progress.keys.contains { id in
+            guard let item = store.media(id) else { return false }
+            return item.kind == .episode && item.sourceID == media.sourceID && item.seriesID == media.providerID
+        }
+    }
     var body: some View {
         let listed = media.kind == .episode ? store.catalog.first { $0.kind == .series && $0.sourceID == media.sourceID && $0.providerID == media.seriesID } ?? media : media
         let saved = store.state.favorites.contains(listed.id)
@@ -251,6 +259,9 @@ struct MediaActions: View {
         Button { store.toggleFavorite(listed) } label: { Label(saved ? "Remove from Watchlist" : "Add to Watchlist", systemImage: saved ? "checkmark" : "plus") }
         if media.kind == .movie || media.kind == .episode, !store.preview, store.state.transfers.first(where: { $0.id == media.id }) == nil {
             Button { store.download(media) } label: { Label("Download", systemImage: "arrow.down.to.line") }
+        }
+        if hasHistory {
+            Button(role: .destructive) { store.removeFromHistory(media) } label: { Label("Remove from Watch History", systemImage: "eye.slash") }
         }
     }
 }

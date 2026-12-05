@@ -829,7 +829,7 @@ function settings() {
       )
       .join(
         "",
-      )}</select></label></div></section><section class="setting-section"><div><h3>Optional metadata</h3><p>Find artwork and descriptions with your own TMDB API read token. Searches send the title to TMDB. This product uses the TMDB API but is not endorsed or certified by TMDB.</p></div><div class="panel"><form id="metadata-form"><label>TMDB API read token<input name="token" type="password" autocomplete="off" placeholder="Paste a token, or leave blank to disable"></label><button type="submit">Save Metadata Settings</button></form></div></section>${downloadsEnabled ? `<section class="setting-section"><div><h3>Download location</h3><p>Offline video stays on this device. Moving the folder also moves saved downloads.</p></div><div class="panel"><p>${esc(p.downloadDirectory || "Application storage")}</p>${button("Choose Folder…", "downloadDirectory")}</div></section>` : ""}<section class="setting-section"><div><h3>Oxa’s Library</h3><p>Version ${esc(state.version)} · ${webMode ? "Web" : state.platform === "darwin" ? "macOS" : "Windows"}<br>Open source. Films, series and live TV from your own sources.</p></div><div class="panel">${button("Website", "external", { target: "website" })} ${button("Source Code", "external", { target: "github" })} ${button("Releases", "external", { target: "release" })}${webMode ? "" : ` ${button("Check for Updates", "update.check.manual")}`} ${button("Licenses", "licenses")}</div></section><section class="setting-section"><div><h3>Support Oxa</h3><p>Optional donations help support development. All features stay free.</p></div><div class="panel"><p>Bitcoin · BTC</p><code>3KZ8qzJpBZSj9BazUMqUcG761UpVivQKGV</code>${button("Copy Bitcoin Address", "donation.copy", { network: "bitcoin" })}<p>Litecoin · LTC</p><code>MTToUVnMpepWixDhUPBBG1SgdmxjifArwF</code>${button("Copy Litecoin Address", "donation.copy", { network: "litecoin" })}</div></section></div>`
+      )}</select></label></div></section><section class="setting-section"><div><h3>Watch history</h3><p>${esc(a.signedIn ? "Removes resume positions and watched marks here and on your other signed-in devices." : "Removes resume positions and watched marks from this device.")} Your library, watchlist${downloadsEnabled ? " and downloads" : ""} stay.</p></div><div class="panel"><button class="danger" data-action="history.confirm-clear" ${state.media.some((m: any) => m.progress) ? "" : "disabled"}>Clear Watch History</button></div></section><section class="setting-section"><div><h3>Optional metadata</h3><p>Find artwork and descriptions with your own TMDB API read token. Searches send the title to TMDB. This product uses the TMDB API but is not endorsed or certified by TMDB.</p></div><div class="panel"><form id="metadata-form"><label>TMDB API read token<input name="token" type="password" autocomplete="off" placeholder="Paste a token, or leave blank to disable"></label><button type="submit">Save Metadata Settings</button></form></div></section>${downloadsEnabled ? `<section class="setting-section"><div><h3>Download location</h3><p>Offline video stays on this device. Moving the folder also moves saved downloads.</p></div><div class="panel"><p>${esc(p.downloadDirectory || "Application storage")}</p>${button("Choose Folder…", "downloadDirectory")}</div></section>` : ""}<section class="setting-section"><div><h3>Oxa’s Library</h3><p>Version ${esc(state.version)} · ${webMode ? "Web" : state.platform === "darwin" ? "macOS" : "Windows"}<br>Open source. Films, series and live TV from your own sources.</p></div><div class="panel">${button("Website", "external", { target: "website" })} ${button("Source Code", "external", { target: "github" })} ${button("Releases", "external", { target: "release" })}${webMode ? "" : ` ${button("Check for Updates", "update.check.manual")}`} ${button("Licenses", "licenses")}</div></section><section class="setting-section"><div><h3>Support Oxa</h3><p>Optional donations help support development. All features stay free.</p></div><div class="panel"><p>Bitcoin · BTC</p><code>3KZ8qzJpBZSj9BazUMqUcG761UpVivQKGV</code>${button("Copy Bitcoin Address", "donation.copy", { network: "bitcoin" })}<p>Litecoin · LTC</p><code>MTToUVnMpepWixDhUPBBG1SgdmxjifArwF</code>${button("Copy Litecoin Address", "donation.copy", { network: "litecoin" })}</div></section></div>`
   );
 }
 function sheet(title: string, html: string, cls = "") {
@@ -1467,6 +1467,15 @@ document.addEventListener("click", (event: any) => {
         sourceForm(args);
         return;
       }
+      if (a === "history.confirm-clear") {
+        confirm(
+          "Clear Watch History?",
+          "Continue Watching, resume positions and watched marks are removed. This can’t be undone.",
+          "history.clear",
+          {},
+        );
+        return;
+      }
       if (a === "source.confirm-remove") {
         confirm(
           "Remove Source?",
@@ -1992,6 +2001,11 @@ document.addEventListener("contextmenu", (e: any) => {
     ),
     downloadsEnabled && ["movie", "episode"].includes(m.kind)
       ? item("Download", "download", { id: m.id })
+      : "",
+    m.progress ||
+    (m.kind === "series" &&
+      state.media.some((x: any) => x.seriesID === m.id && x.progress))
+      ? item("Remove from Watch History", "history.remove", { id: m.id })
       : "",
   ].join("");
   menuCard = card;
