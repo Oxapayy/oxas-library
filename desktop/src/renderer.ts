@@ -829,7 +829,7 @@ function settings() {
       )
       .join(
         "",
-      )}</select></label></div></section><section class="setting-section"><div><h3>Watch history</h3><p>${esc(a.signedIn ? "Removes resume positions and watched marks here and on your other signed-in devices." : "Removes resume positions and watched marks from this device.")} Your library, watchlist${downloadsEnabled ? " and downloads" : ""} stay.</p></div><div class="panel"><button class="danger" data-action="history.confirm-clear" ${state.media.some((m: any) => m.progress) ? "" : "disabled"}>Clear Watch History</button></div></section><section class="setting-section"><div><h3>Optional metadata</h3><p>Find artwork and descriptions with your own TMDB API read token. Searches send the title to TMDB. This product uses the TMDB API but is not endorsed or certified by TMDB.</p></div><div class="panel"><form id="metadata-form"><label>TMDB API read token<input name="token" type="password" autocomplete="off" placeholder="Paste a token, or leave blank to disable"></label><button type="submit">Save Metadata Settings</button></form></div></section>${downloadsEnabled ? `<section class="setting-section"><div><h3>Download location</h3><p>Offline video stays on this device. Moving the folder also moves saved downloads.</p></div><div class="panel"><p>${esc(p.downloadDirectory || "Application storage")}</p>${button("Choose Folder…", "downloadDirectory")}</div></section>` : ""}<section class="setting-section"><div><h3>Oxa’s Library</h3><p>Version ${esc(state.version)} · ${webMode ? "Web" : state.platform === "darwin" ? "macOS" : "Windows"}<br>Open source. Films, series and live TV from your own sources.</p></div><div class="panel">${button("Website", "external", { target: "website" })} ${button("Source Code", "external", { target: "github" })} ${button("Releases", "external", { target: "release" })}${webMode ? "" : ` ${button("Check for Updates", "update.check.manual")}`} ${button("Licenses", "licenses")}</div></section><section class="setting-section"><div><h3>Support Oxa</h3><p>Optional donations help support development. All features stay free.</p></div><div class="panel"><p>Bitcoin · BTC</p><code>3KZ8qzJpBZSj9BazUMqUcG761UpVivQKGV</code>${button("Copy Bitcoin Address", "donation.copy", { network: "bitcoin" })}<p>Litecoin · LTC</p><code>MTToUVnMpepWixDhUPBBG1SgdmxjifArwF</code>${button("Copy Litecoin Address", "donation.copy", { network: "litecoin" })}</div></section></div>`
+      )}</select></label></div></section><section class="setting-section"><div><h3>Support</h3><p>${esc(a.signedIn ? "Ask a question or report a problem. Replies appear here and on your other signed-in devices." : "Sign in to your Oxa account to contact support.")}</p></div><div class="panel">${a.signedIn ? `${button("New Ticket", "support.new")} ${button("Your Tickets", "support.list")}` : button("Sign In", "account.open")}</div></section><section class="setting-section"><div><h3>Watch history</h3><p>${esc(a.signedIn ? "Removes resume positions and watched marks here and on your other signed-in devices." : "Removes resume positions and watched marks from this device.")} Your library, watchlist${downloadsEnabled ? " and downloads" : ""} stay.</p></div><div class="panel"><button class="danger" data-action="history.confirm-clear" ${state.media.some((m: any) => m.progress) ? "" : "disabled"}>Clear Watch History</button></div></section><section class="setting-section"><div><h3>Optional metadata</h3><p>Find artwork and descriptions with your own TMDB API read token. Searches send the title to TMDB. This product uses the TMDB API but is not endorsed or certified by TMDB.</p></div><div class="panel"><form id="metadata-form"><label>TMDB API read token<input name="token" type="password" autocomplete="off" placeholder="Paste a token, or leave blank to disable"></label><button type="submit">Save Metadata Settings</button></form></div></section>${downloadsEnabled ? `<section class="setting-section"><div><h3>Download location</h3><p>Offline video stays on this device. Moving the folder also moves saved downloads.</p></div><div class="panel"><p>${esc(p.downloadDirectory || "Application storage")}</p>${button("Choose Folder…", "downloadDirectory")}</div></section>` : ""}<section class="setting-section"><div><h3>Oxa’s Library</h3><p>Version ${esc(state.version)} · ${webMode ? "Web" : state.platform === "darwin" ? "macOS" : "Windows"}<br>Open source. Films, series and live TV from your own sources.</p></div><div class="panel">${button("Website", "external", { target: "website" })} ${button("Source Code", "external", { target: "github" })} ${button("Releases", "external", { target: "release" })}${webMode ? "" : ` ${button("Check for Updates", "update.check.manual")}`} ${button("Licenses", "licenses")}</div></section><section class="setting-section"><div><h3>Support Oxa</h3><p>Optional donations help support development. All features stay free.</p></div><div class="panel"><p>Bitcoin · BTC</p><code>3KZ8qzJpBZSj9BazUMqUcG761UpVivQKGV</code>${button("Copy Bitcoin Address", "donation.copy", { network: "bitcoin" })}<p>Litecoin · LTC</p><code>MTToUVnMpepWixDhUPBBG1SgdmxjifArwF</code>${button("Copy Litecoin Address", "donation.copy", { network: "litecoin" })}</div></section></div>`
   );
 }
 function sheet(title: string, html: string, cls = "") {
@@ -838,6 +838,50 @@ function sheet(title: string, html: string, cls = "") {
   d.innerHTML = `<header><h2>${esc(title)}</h2><button data-action="sheet.close" aria-label="Close">×</button></header>${html}`;
   markLoaded(d);
   if (!d.open) d.showModal();
+}
+// Support tickets live in the account; these sheets only show and send them.
+let supportTickets: any[] = [];
+const supportWhen = (iso: string) =>
+  iso
+    ? new Date(iso).toLocaleString("en", {
+        dateStyle: "medium",
+        timeStyle: "short",
+      })
+    : "";
+function supportNew() {
+  sheet(
+    "New Ticket",
+    `<form id="support-form"><label>Subject<input name="subject" required minlength="3" maxlength="120" autocomplete="off"></label><label>Message<textarea name="body" required maxlength="4000" rows="7"></textarea></label><p class="info">Include what you expected and what happened instead. Your app version is added automatically.</p><p class="form-error error" role="alert"></p><div class="dialog-actions">${button("Cancel", "sheet.close")}<button class="primary" type="submit">Send Ticket</button></div></form>`,
+  );
+  ($("#sheet [name=subject]") as HTMLInputElement)?.focus();
+}
+async function supportList() {
+  sheet(
+    "Your Tickets",
+    '<p class="busy" role="status">Loading your tickets</p>',
+  );
+  supportTickets = (await cmd("support.tickets")).tickets || [];
+  const row = (t: any) =>
+    `<button type="button" class="support-row" data-action="support.view" data-args="${esc(JSON.stringify({ id: t.id }))}"><strong>${esc(t.subject)}</strong><small>${t.status === "open" ? "Open" : "Closed"} · updated ${esc(supportWhen(t.updated_at))}</small></button>`;
+  sheet(
+    "Your Tickets",
+    `<div class="dialog-actions">${button("New Ticket", "support.new", {}, true)}</div>${supportTickets.length ? `<div class="support-list">${supportTickets.map(row).join("")}</div>` : '<p class="info">No tickets yet. Describe a problem or a question, and the reply appears here.</p>'}`,
+  );
+}
+async function supportView(id: string) {
+  const ticket = supportTickets.find((t) => t.id === id);
+  sheet(
+    ticket?.subject || "Ticket",
+    '<p class="busy" role="status">Loading the conversation</p>',
+  );
+  const { messages } = await cmd("support.ticket", { id });
+  supportTickets = (await cmd("support.tickets")).tickets || supportTickets;
+  const current = supportTickets.find((t) => t.id === id) || ticket,
+    open = current?.status !== "closed";
+  sheet(
+    current?.subject || "Ticket",
+    `<p class="info">${open ? "Open" : "Closed"} · opened ${esc(supportWhen(current?.created_at))}</p><ol class="support-thread">${(messages || []).map((m: any) => `<li class="${m.author === "support" ? "from-support" : ""}"><small>${m.author === "support" ? "Oxa’s Library support" : "You"} · ${esc(supportWhen(m.created_at))}</small><p>${esc(m.body)}</p></li>`).join("")}</ol><form id="support-reply-form"><input type="hidden" name="id" value="${esc(id)}"><label>Reply<textarea name="body" required maxlength="4000" rows="4" placeholder="${open ? "Write a reply" : "Replying reopens the ticket"}"></textarea></label><p class="form-error error" role="alert"></p><div class="dialog-actions">${button("All Tickets", "support.list")}${open ? button("Close Ticket", "support.close-ticket", { id }) : ""}<button class="primary" type="submit">Send Reply</button></div></form>`,
+  );
 }
 async function openDetail(id: string) {
   visibleCounts.delete("episodes");
@@ -1467,6 +1511,23 @@ document.addEventListener("click", (event: any) => {
         sourceForm(args);
         return;
       }
+      if (a === "support.new") {
+        supportNew();
+        return;
+      }
+      if (a === "support.list") {
+        await supportList();
+        return;
+      }
+      if (a === "support.view") {
+        await supportView(String(args.id));
+        return;
+      }
+      if (a === "support.close-ticket") {
+        await cmd("support.close", { id: args.id });
+        await supportView(String(args.id));
+        return;
+      }
       if (a === "history.confirm-clear") {
         confirm(
           "Clear Watch History?",
@@ -1651,6 +1712,13 @@ document.addEventListener("submit", (event: any) => {
         toast(
           data.token ? "Metadata search enabled." : "Metadata search disabled.",
         );
+      } else if (form.getAttribute("id") === "support-form") {
+        await cmd("support.open", { subject: data.subject, body: data.body });
+        await supportList();
+        toast("Ticket sent. The reply appears in Your Tickets.");
+      } else if (form.getAttribute("id") === "support-reply-form") {
+        await cmd("support.reply", { id: data.id, body: data.body });
+        await supportView(String(data.id));
       } else if (form.getAttribute("id") === "source-form") {
         if (!data.id) delete data.id;
         for (const key of [
