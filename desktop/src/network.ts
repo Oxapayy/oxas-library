@@ -72,11 +72,11 @@ export function urlCheck(
     throw Error("Use HTTP/HTTPS without embedded credentials.");
   if (
     u.protocol === "http:" &&
-    !(media && source.allowInsecureStreams) &&
+    !media &&
     !(source.allowHTTP && local(u.hostname))
   )
     throw Error(
-      "Use HTTPS, or explicitly allow local HTTP / HTTP media streams for this source.",
+      "Use HTTPS for this server, or allow local HTTP for a server on your home network.",
     );
   return u;
 }
@@ -183,7 +183,7 @@ export async function request(
             if (
               u.protocol === "https:" &&
               next.protocol === "http:" &&
-              !(opts.media && opts.source?.allowInsecureStreams)
+              !opts.media
             )
               throw Error("An insecure redirect was blocked.");
             resolve(

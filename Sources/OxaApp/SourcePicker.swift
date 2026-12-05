@@ -54,10 +54,7 @@ struct SourcePicker: View {
                         Toggle("Provider-assisted requests", isOn: Binding(get: { store.source(source.id)?.allowProviderFetch == true }, set: { allowed in
                             if let i = store.state.sources.firstIndex(where: { $0.id == source.id }) { store.state.sources[i].allowProviderFetch = allowed; store.save(); store.account?.sourceChanged(store.state.sources[i]) }
                         })).tint(OxaTheme.accent)
-                        Toggle("Allow HTTP streams", isOn: Binding(get: { store.source(source.id)?.allowInsecureStreams == true }, set: { allowed in
-                            if let i = store.state.sources.firstIndex(where: { $0.id == source.id }) { store.state.sources[i].allowInsecureStreams = allowed; store.save(); store.account?.sourceChanged(store.state.sources[i]) }
-                        })).tint(OxaTheme.accent)
-                    } footer: { Text("HTTP media links are unencrypted. Enable them only for a trusted source. Some servers ask your iPhone to fetch a public host page and send its response to this library provider. Your Oxa account and saved server credentials are never included.") }
+                    } footer: { Text("Some servers ask your iPhone to fetch a public host page and send its response to this library provider. Your Oxa account and saved server credentials are never included.") }
                 }
                 if let message { Section { Text(message).font(.subheadline); Text("Your watch progress is kept.").foregroundStyle(OxaTheme.secondary) }.accessibilityIdentifier("source-playback-error") }
             }.scrollContentBackground(.hidden).background(OxaTheme.ground).navigationTitle("Sources").navigationBarTitleDisplayMode(.inline)

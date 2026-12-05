@@ -397,7 +397,8 @@ function sourceInput(args: any) {
     kind: args.kind,
     allowHTTP: args.allowHTTP === true,
     allowProviderFetch: args.allowProviderFetch === true,
-    allowInsecureStreams: args.allowInsecureStreams === true,
+    // Media links may use plain HTTP; kept true so older app versions on synced devices agree.
+    allowInsecureStreams: true,
   };
   const url = urlCheck(String(args.endpoint), s, args.kind === "Video URL");
   s.host = url.host;
