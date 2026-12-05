@@ -3,7 +3,7 @@ import { BrowserDisk } from './storage';
 declare const __OXA_VERSION__: string;
 import { BrowserCloud } from './cloud';
 import { libraryView, mergeMedia } from '../../desktop/src/library-view';
-import { kinds, uuid, hash, cloudKey, appleNow, bounded, ordered, nextEpisode, episodeChanges, forgetHistory, type Media, type Source, type Credentials } from '../../desktop/src/model';
+import { kinds, uuid, hash, cloudKey, appleNow, bounded, ordered, nextEpisode, episodeChanges, forgetHistory, restoreSynced, syncedMatch, type Media, type Source, type Credentials } from '../../desktop/src/model';
 
 const BASE = '/web/api/';
 const listeners = new Set<(value: any) => void>();
@@ -213,7 +213,7 @@ class BrowserEngine {
       }
       const resultIDs = new Set(result.items.map(m => m.id));
       const oldEpisodes = this.disk.state.media.filter(m => m.sourceID === id && m.kind === 'episode' && !resultIDs.has(m.id));
-      this.disk.state.media = this.disk.state.media.filter(m => m.sourceID !== id); this.merge([...result.items, ...oldEpisodes]);
+      this.disk.state.media = this.disk.state.media.filter(m => m.sourceID !== id); this.merge([...result.items, ...oldEpisodes]); restoreSynced(this.disk.state);
       this.disk.state.programs = this.disk.state.programs.filter(p => p.sourceID !== id).concat(result.programs || []);
       this.disk.state.pages = (this.disk.state.pages || []).filter(p => p.sourceID !== id).concat(result.pages || []);
       source.refreshedAt = appleNow(); if (result.warning) this.errors.set(id, result.warning);
@@ -233,8 +233,9 @@ class BrowserEngine {
   private async play(id: string, choiceID?: string) {
     let m = this.item(id); const check = this.guard(m.sourceID);
     if (m.id.startsWith('cloud:')) {
-      const real = this.disk.state.media.find(row => !row.id.startsWith('cloud:') && cloudKey(row) === cloudKey(m));
-      if (!real) throw Error('Refresh the original source before playing this synced title.');
+      const real = syncedMatch(this.disk.state, m);
+      if (!real) throw Error('This title was synced from another device. Refresh its source in Settings, or open the series once, to play it here.');
+      restoreSynced(this.disk.state, m); this.disk.save();
       m = real;
     }
     let choice;

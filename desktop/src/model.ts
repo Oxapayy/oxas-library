@@ -240,6 +240,56 @@ export function forgetHistory(state: Snapshot, target?: Media): Media[] {
   return removed;
 }
 
+// A title synced from another device is a placeholder until a source lists it.
+// The real title is found by its sync key, else (for an episode, e.g. when the
+// source came back under a new ID) by hashed series, season and number.
+export function syncedMatch(state: Snapshot, placeholder: Media) {
+  const key = cloudKey(placeholder),
+    real = state.media.filter(
+      (m) => m.kind === placeholder.kind && !m.id.startsWith("cloud:"),
+    );
+  return (
+    real.find((m) => cloudKey(m) === key) ||
+    (placeholder.kind === "episode" && placeholder.seriesID
+      ? real.find(
+          (m) =>
+            m.season === placeholder.season &&
+            m.episode === placeholder.episode &&
+            !!m.seriesID &&
+            hash(m.seriesID) === placeholder.seriesID,
+        )
+      : undefined)
+  );
+}
+// Moves a placeholder's position (the newer one wins) and watchlist mark onto
+// the real title and drops the placeholder. Returns how many were restored.
+export function restoreSynced(state: Snapshot, only?: Media) {
+  let restored = 0;
+  const placeholders = only
+    ? [only]
+    : state.media.filter(
+        (m) => m.id.startsWith("cloud:") && state.progress[m.id],
+      );
+  for (const placeholder of placeholders) {
+    const real = syncedMatch(state, placeholder);
+    if (!real) continue;
+    const mine = state.progress[placeholder.id],
+      theirs = state.progress[real.id];
+    if (mine && (!theirs || (theirs.playedAt || 0) < (mine.playedAt || 0)))
+      state.progress[real.id] = mine;
+    delete state.progress[placeholder.id];
+    if (state.favorites.includes(placeholder.id))
+      state.favorites = [
+        ...new Set(
+          state.favorites.map((id) => (id === placeholder.id ? real.id : id)),
+        ),
+      ];
+    state.media = state.media.filter((m) => m.id !== placeholder.id);
+    restored++;
+  }
+  return restored;
+}
+
 // Completed progress remains in the library so a series stays followed.
 export function episodeChanges(
   state: Snapshot,

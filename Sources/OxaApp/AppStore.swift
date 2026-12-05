@@ -212,7 +212,7 @@ import CryptoKit
         guard refreshTask == nil, playback == nil, !preparingPlayback else { return }
         let maxAge: TimeInterval = ProcessInfo.processInfo.isLowPowerModeEnabled ? 3 * 3600 : 30 * 60
         let due = sources.filter { force || isStale($0, maxAge: maxAge) }
-        guard !due.isEmpty else { return }
+        guard !due.isEmpty else { Task { await restoreSynced() }; return }
         // Sources refresh side by side (two at a time in Low Power Mode), so one slow
         // server no longer holds up the others.
         let width = ProcessInfo.processInfo.isLowPowerModeEnabled ? 2 : 3
@@ -223,6 +223,7 @@ import CryptoKit
                 while await group.next() != nil { if let next = queue.popFirst() { group.addTask { await self.refresh(next) } } }
             }
             refreshTask = nil
+            await restoreSynced()
         }
     }
     func isStale(_ source: MediaSource, maxAge: TimeInterval) -> Bool {
@@ -413,16 +414,60 @@ import CryptoKit
     }
     /// The opaque form a synced record uses for provider identifiers.
     nonisolated static func syncedID(_ value: String) -> String { SHA256.hash(data: Data(value.utf8)).map { String(format: "%02x", $0) }.joined() }
-    /// A title synced from another device is a placeholder until its source lists it
-    /// again. Finds the real title, loading its series' episodes when it is one.
+    /// A title synced from another device is a placeholder until a source lists it
+    /// again. Finds the real title in any source: by its sync key, else (for an
+    /// episode) by series, season and number. When the series is not among the
+    /// catalog pages loaded so far, the providers are searched for it first.
     private func resolveSynced(_ item: Media) async -> Media? {
-        func match() -> Media? { catalog.first { $0.sourceID == item.sourceID && $0.kind == item.kind && !$0.id.hasPrefix("cloud:") && $0.cloudKey == item.cloudKey } }
+        guard let found = await locateSynced(item) else { return nil }
+        adopt(item, into: found)
+        return found
+    }
+    /// Moves a placeholder's resume position and watchlist mark onto the real title
+    /// (keeping whichever position is newer) and drops the placeholder.
+    func adopt(_ placeholder: Media, into real: Media) {
+        if let progress = state.progress.removeValue(forKey: placeholder.id), (state.progress[real.id]?.playedAt ?? .distantPast) < progress.playedAt { state.progress[real.id] = progress }
+        if state.favorites.remove(placeholder.id) != nil { state.favorites.insert(real.id) }
+        state.media.removeAll { $0.id == placeholder.id }
+        save()
+    }
+    private func locateSynced(_ item: Media) async -> Media? {
+        let key = item.cloudKey, hashedSeries = item.seriesID
+        func real(_ m: Media) -> Bool { !m.id.hasPrefix("cloud:") }
+        func match() -> Media? {
+            if let exact = catalog.first(where: { $0.kind == item.kind && real($0) && $0.cloudKey == key }) { return exact }
+            guard item.kind == .episode, let hashedSeries, let season = item.season, let number = item.episode else { return nil }
+            return catalog.first { $0.kind == .episode && $0.season == season && $0.episode == number && real($0) && $0.seriesID.map(Self.syncedID) == hashedSeries }
+        }
+        func series() -> Media? {
+            guard let hashedSeries else { return nil }
+            return catalog.first { $0.kind == .series && real($0) && Self.syncedID($0.providerID) == hashedSeries }
+        }
         if let found = match() { return found }
-        guard item.kind == .episode, let hashed = item.seriesID,
-              let series = catalog.first(where: { $0.kind == .series && $0.sourceID == item.sourceID && Self.syncedID($0.providerID) == hashed }) else { return nil }
-        await loadEpisodes(series)
-        if match() == nil, let season = item.season, let current = media(series.id), current.websiteItem != nil { await loadWebsiteSeason(current, number: season) }
+        guard item.kind == .episode else {
+            _ = try? await searchWebsites(item.title)
+            return match()
+        }
+        if series() == nil, let name = item.seriesTitle { _ = try? await searchWebsites(name) }
+        guard let show = series() else { return match() }
+        await loadEpisodes(show)
+        if match() == nil, let season = item.season, let current = media(show.id), current.websiteItem != nil { await loadWebsiteSeason(current, number: season) }
         return match()
+    }
+    @ObservationIgnored private var restoringSynced = false
+    /// Placeholders already tried in the background this session; Play still retries them.
+    @ObservationIgnored private var triedSynced: Set<String> = []
+    /// Turns synced placeholders in Continue Watching back into real titles with
+    /// artwork, a few at a time, without showing errors for ones that can't be found.
+    func restoreSynced() async {
+        guard !preview, !restoringSynced else { return }
+        let pending = Array(continueWatching.filter { $0.id.hasPrefix("cloud:") && !triedSynced.contains($0.id) }.prefix(6))
+        guard !pending.isEmpty else { return }
+        triedSynced.formUnion(pending.map(\.id))
+        restoringSynced = true; defer { restoringSynced = false }
+        let shown = error
+        for item in pending { _ = await resolveSynced(item) }
+        error = shown
     }
     func play(_ item: Media) async {
         let context = libraryEpoch
