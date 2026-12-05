@@ -66,6 +66,8 @@
   <h2>4. Your optional account</h2>
   <p>If you create an account, we process your email address and password, and the library data you choose to sync: watchlist, watch progress, history and source connections. Synced data, including source connections, is stored in the account database, where access rules let only your signed-in account read it. Source connections are not end-to-end encrypted, so only sync servers you are comfortable storing there. Your account password is stored by our account provider in hashed form, never in plain text. The account service is provided by Supabase, Inc., which hosts the account database on our behalf.</p>
   <p>We use this data only to sign you in and to sync your library between your devices. You can delete your account and its synced data at any time in Settings › Account › Delete Account.</p>
+  <p>When your account first signs in, which is the email code check right after you create it, we record the IP address it signed in from. We keep it to recognise and stop abuse of accounts (our legitimate interest in keeping the service secure), and only the operator can see it.</p>
+  <p>If you contact support from the apps (Settings › Support), we store your ticket, its messages and the platform and app version it was sent from, linked to your account. Only your signed-in account and the operator can read them. To answer tickets and look after accounts, the operator can see the email address, creation date, last sign-in and recorded IP address of each account, send a password reset email, change an account’s email address or delete an account. Every one of these actions is logged. The operator can’t see your password.</p>
 
   <h2>5. Using the web app with your sources</h2>
   <p>Browsers can’t read most media catalogues directly. To show a catalogue, the web app sends the source address and credentials you entered to our server function, which requests the catalogue from that source and passes it back. This data is used only for the request and isn’t stored by us.</p>
@@ -87,7 +89,7 @@
   <p>Vercel, Cloudflare, Supabase and GitHub may process data in the United States and other countries. Where required, these transfers rely on safeguards such as standard contractual clauses.</p>
 
   <h2>10. How long data is kept</h2>
-  <p>Technical request data is kept by our providers only as long as they need it for delivery and security. Account data is kept until you delete your account. Data stored on your device stays there until you remove it.</p>
+  <p>Technical request data is kept by our providers only as long as they need it for delivery and security. Account data, including the recorded sign-up IP address and your support tickets, is kept until you delete your account. You can also ask for a ticket to be deleted earlier. Data stored on your device stays there until you remove it.</p>
 
   <h2>11. Your rights</h2>
   <p>You can ask for access to, correction of or deletion of your personal data, ask us to restrict or stop processing it, and ask for a copy of it. You also have the right to complain to a data protection authority. To use these rights, contact us through GitHub as described above.</p>

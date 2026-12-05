@@ -7,6 +7,7 @@ headers that Netlify read from netlify.toml and website/_headers.
 """
 from pathlib import Path
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -34,6 +35,15 @@ shutil.copy(root / 'scripts' / 'vercel' / 'oxa.mjs', out / 'api' / 'oxa.mjs')
 (out / 'package.json').write_text(json.dumps({'private': True, 'type': 'module', 'engines': {'node': '24.x'}}, indent=2) + '\n')
 
 # Netlify's _headers rows: a path, then indented "Name: value" lines.
+# The account service's public address (the same one the clients use).
+account = os.environ.get('OXA_CLOUD_URL', '')
+if not account:
+    try:
+        account = json.loads((root / 'Config' / 'Cloud.local.json').read_text()).get('url', '')
+    except FileNotFoundError:
+        pass
+account = account.rstrip('/') if account.startswith('https://') else ''
+
 def vercel_source(route):
     if route.endswith('/*'):
         return route[:-2] + '/(.*)'
@@ -70,7 +80,10 @@ config = {
     # in the default US region: every request otherwise crosses the Atlantic twice.
     'regions': ['fra1'],
     'rewrites': [
+        # Same-origin path to the admin Edge Function, so its session cookie is first-party.
+        *([{'source': '/web/api/admin/:op', 'destination': account + '/functions/v1/admin?op=:op'}] if account else []),
         {'source': '/web/api/:op', 'destination': '/api/oxa?op=:op'},
+        {'source': '/web/admin', 'destination': '/web/admin/index.html'},
         {'source': '/web', 'destination': '/web/index.html'},
         {'source': '/download', 'destination': '/download.html'},
         {'source': '/terms', 'destination': '/terms.html'},

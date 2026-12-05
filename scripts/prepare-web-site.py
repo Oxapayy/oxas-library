@@ -40,6 +40,10 @@ for route in ['/', '/index.html', '/404.html', '/download', '/download.html', '/
 for route in ['/web', '/web/*']:
     # Video servers often refuse foreign referrers but accept none.
     rows += [route, '  Content-Security-Policy: ' + app, '  Cache-Control: public, max-age=0, must-revalidate', '  Referrer-Policy: no-referrer', '']
+# The admin dashboard talks only to its own origin, is never cached and never indexed.
+admin = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+for route in ['/web/admin', '/web/admin/*']:
+    rows += [route, '  Content-Security-Policy: ' + admin, '  Cache-Control: no-store', '  X-Robots-Tag: noindex, nofollow', '  Referrer-Policy: no-referrer', '']
 # Content-hashed bundles never change; let browsers keep them for a year.
 for route in ['/web/main.*', '/web/app.*', '/web/chunks/*']:
     rows += [route, '  Cache-Control: public, max-age=31536000, immutable', '']

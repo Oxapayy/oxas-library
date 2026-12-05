@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex, nofollow" />
+    <meta name="color-scheme" content="dark" />
+    <title>Admin · Oxa’s Library</title>
+    <link rel="icon" href="/assets/icon-192.png" />
+    <link rel="stylesheet" href="/web/admin/admin.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <span class="brand"><img src="/assets/icon-192.png" alt="" width="24" height="24" />Oxa’s Library <span class="muted">Admin</span></span>
+      <span id="session" class="session" hidden>
+        <span id="session-until" class="muted"></span>
+        <button type="button" id="sign-out" class="quiet">Sign Out</button>
+      </span>
+    </header>
+    <main id="main">
+      <p class="loading" role="status">Checking your session…</p>
+    </main>
+    <noscript><p class="notice">The admin dashboard needs JavaScript.</p></noscript>
+    <script type="module" src="/web/admin/admin.js"></script>
+  </body>
+</html>
