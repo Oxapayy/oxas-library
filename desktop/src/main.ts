@@ -32,6 +32,8 @@ import {
   nextEpisode,
   episodeChanges,
   forgetHistory,
+  restoreSynced,
+  syncedMatch,
   Media,
   Source,
   Credentials,
@@ -330,6 +332,8 @@ async function refresh(id: string) {
     );
     disk.state.media = disk.state.media.filter((m) => m.sourceID !== id);
     merge([...result.items, ...oldEpisodes]);
+    // Synced placeholders whose real title just arrived take it over.
+    restoreSynced(disk.state);
     disk.state.programs = disk.state.programs
       .filter((p) => p.sourceID !== id)
       .concat(result.programs);
@@ -471,13 +475,15 @@ async function playback(id: string, choiceID?: string, transferID?: string) {
     };
   }
   if (m.id.startsWith("cloud:")) {
-    const actual = disk.state.media.find(
-      (x) => !x.id.startsWith("cloud:") && cloudKey(x) === cloudKey(m),
-    );
-    if (actual) return playback(wireID(actual.id), choiceID);
-    throw Error(
-      "Refresh or reconnect the original source to play this synced title.",
-    );
+    const actual = syncedMatch(disk.state, m);
+    if (!actual)
+      throw Error(
+        "This title was synced from another device. Refresh its source in Settings, or open the series once, to play it here.",
+      );
+    restoreSynced(disk.state, m);
+    disk.save();
+    changed();
+    return playback(wireID(actual.id), choiceID);
   }
   const provider = api(m),
     guard = scopeGuard(m.sourceID);
