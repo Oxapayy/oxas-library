@@ -17,28 +17,82 @@ export class Disk {
     public root: string,
     test = false,
     private storageChanged: () => void = () => {},
+    migrate?: () => void,
   ) {
     fs.mkdirSync(root, { recursive: true, mode: 0o700 });
-    const keyFile = path.join(root, "device-key");
-    if (!test && !safeStorage.isEncryptionAvailable())
-      throw Error("Secure operating-system credential storage is unavailable.");
-    if (fs.existsSync(keyFile))
-      this.key = test
-        ? fs.readFileSync(keyFile)
-        : Buffer.from(
-            safeStorage.decryptString(fs.readFileSync(keyFile)),
-            "base64",
-          );
-    else {
-      this.key = randomBytes(32);
-      this.atomic(
-        keyFile,
-        test
-          ? this.key
-          : safeStorage.encryptString(this.key.toString("base64")),
-      );
-    }
+    this.key = test
+      ? this.testKey(path.join(root, "device-key"))
+      : process.platform === "win32"
+        ? this.protectedKey(path.join(root, "device-key"))
+        : this.privateKey(root, migrate);
     this.switch("guest");
+  }
+  private testKey(file: string) {
+    if (fs.existsSync(file)) return fs.readFileSync(file);
+    const key = randomBytes(32);
+    this.atomic(file, key);
+    return key;
+  }
+  // Windows protects the key with DPAPI, which never asks the user anything.
+  private protectedKey(file: string) {
+    if (!safeStorage.isEncryptionAvailable())
+      throw Error("Secure operating-system credential storage is unavailable.");
+    if (fs.existsSync(file))
+      return Buffer.from(
+        safeStorage.decryptString(fs.readFileSync(file)),
+        "base64",
+      );
+    const key = randomBytes(32);
+    this.atomic(file, safeStorage.encryptString(key.toString("base64")));
+    return key;
+  }
+  // On macOS an unsigned app's keychain item asks for the login password after
+  // every update, which reads as suspicious. The key lives in this app's private
+  // folder instead (readable by this user only). A key from an older version is
+  // moved out of the keychain once.
+  private privateKey(root: string, migrate?: () => void) {
+    const file = path.join(root, "device.key"),
+      legacy = path.join(root, "device-key");
+    if (fs.existsSync(file)) {
+      const key = fs.readFileSync(file);
+      if (key.length !== 32) throw Error("Local library storage is invalid.");
+      return key;
+    }
+    let key: Buffer | undefined;
+    if (fs.existsSync(legacy)) {
+      try {
+        migrate?.();
+        key = Buffer.from(
+          safeStorage.decryptString(fs.readFileSync(legacy)),
+          "base64",
+        );
+        if (key.length !== 32) key = undefined;
+      } catch {
+        key = undefined;
+      }
+      if (!key) Disk.setAside(root);
+    }
+    key ??= randomBytes(32);
+    this.atomic(file, key);
+    fs.rmSync(legacy, { force: true });
+    return key;
+  }
+  // When the old key cannot be read, keep the old encrypted files untouched in a
+  // separate folder and start with an empty library; an account restores itself.
+  static setAside(root: string) {
+    const aside = path.join(root, "keychain-library-" + Date.now());
+    fs.mkdirSync(aside, { mode: 0o700 });
+    for (const name of fs.readdirSync(root))
+      if (name === "device-key" || name.endsWith(".vault"))
+        fs.renameSync(path.join(root, name), path.join(aside, name));
+  }
+  // True when an older version's key still sits in the keychain.
+  static needsKeychain(root: string) {
+    return (
+      process.platform !== "win32" &&
+      fs.existsSync(path.join(root, "device-key")) &&
+      !fs.existsSync(path.join(root, "device.key"))
+    );
   }
   atomic(file: string, bytes: Buffer) {
     const temp = file + ".tmp";

@@ -43,7 +43,7 @@ struct AccountView: View {
                     LabeledContent("Email") { TextField("Email", text: $email, prompt: Text(verbatim: "name@example.com")).multilineTextAlignment(.trailing).keyboardType(.emailAddress).textContentType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled().accessibilityIdentifier("account-email") }
                     if ["signin", "signup", "verify", "reset"].contains(mode) {
                         let label = mode == "reset" ? "New password" : "Password"
-                        LabeledContent(label) { SecureField(label, text: $password, prompt: Text(mode == "signup" || mode == "reset" ? "10+ characters" : "Required")).multilineTextAlignment(.trailing).textContentType(mode == "signup" || mode == "reset" ? .newPassword : .password).accessibilityIdentifier("account-password") }
+                        LabeledContent(label) { SecureField(label, text: $password, prompt: Text(mode == "signup" || mode == "reset" ? "10+ characters" : "Required")).multilineTextAlignment(.trailing).accessibilityIdentifier("account-password") }
                     }
                     if mode == "verify" || mode == "reset" {
                         LabeledContent("Code") { TextField("Verification code", text: $code, prompt: Text("From your email")).multilineTextAlignment(.trailing).keyboardType(.numberPad).textContentType(.oneTimeCode).onChange(of: code) { _, value in code = String(value.filter(\.isNumber).prefix(8)) }.accessibilityIdentifier("account-code") }
@@ -115,8 +115,8 @@ struct ChangePasswordView: View {
         NavigationStack {
             Form {
                 Section {
-                    SecureField("Current password", text: $current).textContentType(.password)
-                    SecureField("New password", text: $password).textContentType(.newPassword)
+                    SecureField("Current password", text: $current)
+                    SecureField("New password", text: $password)
                     Text("Use at least 10 characters. Your library stays available after a password change.").font(.subheadline).foregroundStyle(OxaTheme.secondary)
                     Button(busy ? "Updating…" : "Update Password") {
                         busy = true
