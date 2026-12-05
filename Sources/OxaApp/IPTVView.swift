@@ -34,7 +34,7 @@ struct IPTVView: View {
                                 groupChip("All", active: selectedGroup == nil) { selectedGroup = nil }
                                 ForEach(groups, id: \.self) { group in groupChip(group, active: selectedGroup == group) { selectedGroup = group } }
                             }.padding(4)
-                        }.glassPill(Capsule()).clipShape(Capsule()).padding(.horizontal, 20)
+                        }.solidPill(Capsule()).clipShape(Capsule()).padding(.horizontal, 20)
                     }
                     HStack {
                         Button { favoritesOnly.toggle() } label: { Label(favoritesOnly ? "Favorites" : "All channels", systemImage: favoritesOnly ? "star.fill" : "star").font(.subheadline).frame(minHeight: 44) }

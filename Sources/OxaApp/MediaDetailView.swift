@@ -47,7 +47,7 @@ struct MediaDetailView: View {
                                     Rectangle().fill(.white.opacity(0.2)).frame(width: 1, height: 22)
                                     downloadIcon(target)
                                 }
-                            }.font(.body.weight(.semibold)).foregroundStyle(.white).glassPill(Capsule())
+                            }.font(.body.weight(.semibold)).foregroundStyle(.white).solidPill(Capsule())
                         }
                         if resuming, let saved {
                             VStack(alignment: .leading, spacing: 6) {
@@ -170,7 +170,7 @@ private struct SeasonBar: View {
                     }.accessibilityAddTraits(active ? .isSelected : [])
                 }
             }.padding(4)
-        }.glassPill(Capsule()).clipShape(Capsule()).fixedSize(horizontal: false, vertical: true)
+        }.solidPill(Capsule()).clipShape(Capsule()).fixedSize(horizontal: false, vertical: true)
     }
 }
 
