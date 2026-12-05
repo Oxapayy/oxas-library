@@ -518,6 +518,11 @@ export class Cloud {
       progress: this.disk.state.progress[m.id],
     });
   }
+  // Tells the account's other devices that these titles have no progress.
+  progressRemoved(items: Media[]) {
+    for (const m of items)
+      this.queue("progress", cloudKey(m), { media: cloudMedia(m) }, true);
+  }
   watchlist(m: Media, present: boolean) {
     this.queue("watchlist", cloudKey(m), { media: cloudMedia(m) }, !present);
   }

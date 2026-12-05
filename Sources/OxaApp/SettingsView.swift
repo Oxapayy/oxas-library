@@ -5,6 +5,9 @@ struct SettingsView: View {
     @Environment(AppStore.self) private var store
     @State private var editing: MediaSource?
     @State private var removing: MediaSource?
+    @State private var clearingHistory = false
+    @AppStorage(Reminders.enabledKey) private var remindersOn = false
+    @State private var remindersDenied = false
     @State private var metadataKey = ""
     @State private var keySaved = false
     @State private var checkingUpdate = false
@@ -57,6 +60,17 @@ struct SettingsView: View {
                 }
             } header: { Text("Optional artwork") } footer: { VStack(alignment: .leading, spacing: 10) { Image("TMDBLogo").resizable().scaledToFit().frame(width: 77, height: 10).accessibilityLabel("The Movie Database"); Text("This product uses the TMDB API but is not endorsed or certified by TMDB.") } }
             Section {
+                Toggle("Reminders", isOn: Binding(get: { remindersOn }, set: { on in
+                    Task {
+                        if on { remindersDenied = !(await Reminders.turnOn()) } else { await Reminders.turnOff() }
+                    }
+                })).tint(OxaTheme.accent).accessibilityIdentifier("reminders-toggle")
+                if remindersDenied { Text("Notifications are off for Oxa’s Library. Allow them in the iOS Settings app.").font(.caption).foregroundStyle(OxaTheme.secondary) }
+            } header: { Text("Notifications") } footer: { Text("Reminders of what you were watching, new episodes, and a nudge after a quiet week. They are prepared on this iPhone and only arrive while the app is closed.") }
+            Section {
+                Button("Clear Watch History", role: .destructive) { clearingHistory = true }.disabled(store.preview || store.state.progress.isEmpty).accessibilityIdentifier("clear-watch-history")
+            } header: { Text("Watch History") } footer: { Text(store.account?.identity == nil ? "Removes resume positions and watched marks from this iPhone. Your library, watchlist and downloads stay." : "Removes resume positions and watched marks from this iPhone and your other signed-in devices. Your library, watchlist and downloads stay.") }
+            Section {
                 Label(store.accountID == nil ? "Local library · No account required" : "Account sync · Automatic", systemImage: "lock")
                 Label("Credentials stay on this iPhone", systemImage: "lock")
                 Text("Your local catalog is encrypted. Optional account sync stores viewing history, watchlist and server connections in your account, protected by account access controls. No analytics. Downloads stay on this iPhone.").font(.subheadline).foregroundStyle(OxaTheme.secondary)
@@ -89,6 +103,9 @@ struct SettingsView: View {
             }
         }.scrollContentBackground(.hidden).background(OxaTheme.ground).navigationTitle("Settings").navigationBarTitleDisplayMode(.inline).tint(.white)
             .sheet(item: $editing) { source in SourceEditor(existing: source).environment(store) }
+            .confirmationDialog("Clear your watch history? Continue Watching, resume positions and watched marks are removed. This can’t be undone.", isPresented: $clearingHistory, titleVisibility: .visible) {
+                Button("Clear Watch History", role: .destructive) { store.clearWatchHistory() }
+            }
             .confirmationDialog("Remove this source? Saved downloads and watch progress will be kept. You can delete downloads separately.", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible) {
                 if let source = removing { Button("Remove Source", role: .destructive) { store.removeSource(source); removing = nil } }
             }

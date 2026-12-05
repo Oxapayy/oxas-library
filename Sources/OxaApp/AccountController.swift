@@ -267,6 +267,13 @@ enum AccountSyncRPC {
     /// Playback progress syncs in one request every 30 seconds instead of after
     /// every report; finishing or closing the player syncs right away.
     func progressChanged(_ media: Media, urgent: Bool = true) { queue("progress", key: media.cloudKey, value: CloudMediaState(media: media.cloudMetadata, progress: store?.state.progress[media.id]), delay: urgent ? .milliseconds(700) : .seconds(30)) }
+    /// Tells the account's other devices that these titles no longer have watch progress.
+    func progressRemoved(_ items: [Media]) {
+        guard unlocked, !items.isEmpty else { return }
+        batchingJournal = true
+        defer { batchingJournal = false; do { try saveJournal(); schedule() } catch { message = "Could not save queued account changes." } }
+        for media in items { queue("progress", key: media.cloudKey, value: CloudMediaState(media: media.cloudMetadata), deleted: true) }
+    }
     func watchlistChanged(_ media: Media, present: Bool) { queue("watchlist", key: media.cloudKey, value: CloudMediaState(media: media.cloudMetadata), deleted: !present) }
     func preferencesChanged() {
         guard let p = store?.state.preferences else { return }
