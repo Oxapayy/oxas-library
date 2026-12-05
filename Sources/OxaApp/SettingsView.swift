@@ -58,7 +58,7 @@ struct SettingsView: View {
             } header: { Text("Optional artwork") } footer: { VStack(alignment: .leading, spacing: 10) { Image("TMDBLogo").resizable().scaledToFit().frame(width: 77, height: 10).accessibilityLabel("The Movie Database"); Text("This product uses the TMDB API but is not endorsed or certified by TMDB.") } }
             Section {
                 Label(store.accountID == nil ? "Local library · No account required" : "Account sync · Automatic", systemImage: "lock")
-                Label("Credentials stored in Keychain", systemImage: "key")
+                Label("Credentials stay on this iPhone", systemImage: "lock")
                 Text("Your local catalog is encrypted. Optional account sync stores viewing history, watchlist and server connections in your account, protected by account access controls. No analytics. Downloads stay on this iPhone.").font(.subheadline).foregroundStyle(OxaTheme.secondary)
                 Text("Interface language: English").font(.subheadline).foregroundStyle(OxaTheme.secondary)
             } header: { Text("Privacy") }

@@ -50,7 +50,7 @@ enum AccountSyncRPC {
         config.httpCookieStorage = nil; config.urlCache = nil
         config.timeoutIntervalForRequest = 30
         let transport = URLSession(configuration: config)
-        let client = SupabaseClient(supabaseURL: CloudConfiguration.url, supabaseKey: CloudConfiguration.key, options: .init(auth: .init(storage: AuthKeychainStorage(), redirectToURL: CloudConfiguration.callback, storageKey: "oxa-account-session", flowType: .pkce, emitLocalSessionAsInitialSession: true), global: .init(session: transport)))
+        let client = SupabaseClient(supabaseURL: CloudConfiguration.url, supabaseKey: CloudConfiguration.key, options: .init(auth: .init(storage: AuthVaultStorage(), redirectToURL: CloudConfiguration.callback, storageKey: "oxa-account-session", flowType: .pkce, emitLocalSessionAsInitialSession: true), global: .init(session: transport)))
         self.client = client; self.endSession = endSession ?? { try? await client.auth.signOut(scope: .local) }
         self.syncSession = syncSession ?? { let session = try await client.auth.session; return AccountSyncSession(ownerID: session.user.id, accessToken: session.accessToken) }
         let fetch: PostgrestClient.FetchHandler = syncFetch ?? { request in try await transport.data(for: request) }

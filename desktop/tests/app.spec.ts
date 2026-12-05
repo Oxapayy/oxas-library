@@ -140,7 +140,9 @@ test("guest library, real playback, resume, downloads, offline and source remova
     ).toBeVisible();
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     await expect(
-      page.getByText("No sources connected.", { exact: true }),
+      page.getByText("No sources yet. Add one to fill your library.", {
+        exact: true,
+      }),
     ).toBeVisible();
     fs.mkdirSync("test-results", { recursive: true });
     await page.screenshot({ path: "test-results/settings.png" });

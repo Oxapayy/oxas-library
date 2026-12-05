@@ -176,7 +176,7 @@ export class Cloud {
   async fetchSettings(userID = this.identity?.id) {
     const { data, error } = await this.client
       .from("vault_settings")
-      .select("*")
+      .select("user_id,generation,salt,wrapped_key,iterations")
       .eq("user_id", userID)
       .maybeSingle();
     if (error) throw Error("Could not load encrypted account settings.");
