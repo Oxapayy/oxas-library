@@ -86,3 +86,33 @@ test("clearing everything drops synced placeholders unless they are on the watch
   assert.ok(!state.media.some((m: any) => m.id === "cloud:abc"));
   assert.ok(state.media.some((m: any) => m.id === "cloud:kept"));
 });
+
+test("a synced episode becomes the real one under a re-added source and keeps its position", async () => {
+  const { restoreSynced, cloudMedia } = await import("../src/model");
+  const state: any = empty();
+  const ep = (id: string, sourceID: string) => ({
+    id,
+    sourceID,
+    providerID: "aot-3-9",
+    title: "Ruler of the Walls",
+    kind: "episode",
+    seriesID: "attack-on-titan",
+    season: 3,
+    episode: 9,
+  });
+  const placeholder = cloudMedia(ep("old", "OLD") as any);
+  state.media = [ep("new", "NEW"), placeholder];
+  state.progress[placeholder.id] = {
+    seconds: 1150,
+    duration: 2580,
+    playedAt: 2,
+  };
+  state.favorites = [placeholder.id];
+  assert.equal(restoreSynced(state), 1);
+  assert.deepEqual(
+    state.media.map((m: any) => m.id),
+    ["new"],
+  );
+  assert.equal(state.progress.new.seconds, 1150);
+  assert.deepEqual(state.favorites, ["new"]);
+});

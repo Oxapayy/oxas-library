@@ -346,7 +346,11 @@ enum AccountSyncRPC {
                 // An empty poll changes nothing; skip re-encrypting the library.
                 let journalChanged = !batch.isEmpty || !returned.isEmpty || journal.cursor != cursor
                 journal.cursor = cursor
-                if !returned.isEmpty { try await store.persistSnapshot() }
+                if !returned.isEmpty {
+                    try await store.persistSnapshot()
+                    // Titles synced in as placeholders get their real episode and artwork back.
+                    Task { await store.restoreSynced() }
+                }
                 guard token == epoch, store.accountID == identity.id else { return }
                 if journalChanged { try await persistJournal() }
                 guard token == epoch, store.accountID == identity.id else { return }
