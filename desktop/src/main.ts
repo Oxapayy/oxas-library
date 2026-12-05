@@ -58,6 +58,12 @@ if (testMode)
     process.env.OXA_TEST_HOME ||
       path.join(app.getPath("temp"), "oxa-desktop-tests"),
   );
+// Chromium itself would also keep a "Safe Storage" item in the macOS keychain.
+// Once no old key needs moving out of the keychain, it uses an in-memory one.
+const moveFromKeychain =
+  !testMode && Disk.needsKeychain(app.getPath("userData"));
+if (process.platform === "darwin" && !moveFromKeychain)
+  app.commandLine.appendSwitch("use-mock-keychain");
 let win: BrowserWindow, disk: Disk, cloud: Cloud, downloads: Downloads;
 let updates: Updates | undefined;
 const transport = new MediaTransport();
@@ -1101,7 +1107,21 @@ function createWindow() {
 app.whenReady().then(async () => {
   try {
     nativeTheme.themeSource = "dark";
-    disk = new Disk(app.getPath("userData"), testMode, () => changed());
+    disk = new Disk(
+      app.getPath("userData"),
+      testMode,
+      () => changed(),
+      moveFromKeychain && process.platform === "darwin"
+        ? () =>
+            void dialog.showMessageBoxSync({
+              type: "info",
+              message: "One last keychain request",
+              detail:
+                "Oxa’s Library no longer keeps its library key in the macOS keychain. To move your existing library, macOS asks one last time for access to “Oxa’s Library Safe Storage”. Choose Allow. After this, the app does not ask for your password again.\n\nIf you choose Deny, your library starts empty and the old files are kept in the app’s folder. A signed-in account restores itself.",
+              buttons: ["Continue"],
+            })
+        : undefined,
+    );
     transport.artworkCache = new ArtworkCache(
       path.join(app.getPath("userData"), "artwork-cache"),
       disk.key,

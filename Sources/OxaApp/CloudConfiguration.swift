@@ -15,7 +15,8 @@ enum CloudConfiguration {
     static let key = values["publishableKey"] ?? "not-configured"
     static let callback = URL(string: "oxaslibrary://auth/callback")!
 }
-struct AuthKeychainStorage: AuthLocalStorage {
+/// Keeps the account session in the app's own protected files (see Vault).
+struct AuthVaultStorage: AuthLocalStorage {
     func store(key: String, value: Data) throws { try Vault().write(value, key: "auth-" + key) }
     func retrieve(key: String) throws -> Data? { try Vault().read("auth-" + key) }
     func remove(key: String) throws { try Vault().remove("auth-" + key) }
