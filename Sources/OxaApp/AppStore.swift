@@ -138,7 +138,7 @@ import CryptoKit
         guard let source = source(id) else { throw OxaError.message("This source was removed. Add it again to stream this title.") }
         return MediaAPI(source: source, credentials: try vault.credentials(id))
     }
-    func addSource(name: String, kind: SourceKind, credentials: Credentials, allowHTTP: Bool, existing: MediaSource? = nil, allowInsecureStreams: Bool = false) async throws {
+    func addSource(name: String, kind: SourceKind, credentials: Credentials, allowHTTP: Bool, existing: MediaSource? = nil, allowInsecureStreams: Bool = true) async throws {
         let context = libraryEpoch
         guard storageAvailable, !preview else { throw OxaError.message("Leave Preview Library before adding your server.") }
         var inputPolicy = MediaSource(name: name, kind: kind, host: "", allowHTTP: allowHTTP); inputPolicy.allowInsecureStreams = allowInsecureStreams

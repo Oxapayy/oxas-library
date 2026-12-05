@@ -118,7 +118,7 @@ import Observation
             if !isHLS && url.pathExtension.isEmpty {
                 var probe = URLRequest(url: url); probe.httpMethod = "HEAD"
                 for (name, value) in prepared.playbackHeaders ?? [:] { probe.setValue(value, forHTTPHeaderField: name) }
-                let head = try await BoundedHTTP.fetch(probe, limit: 1024, allowHTTP: api.source.allowHTTP, crossOrigin: true, allowPublicHTTP: api.source.allowInsecureStreams == true)
+                let head = try await BoundedHTTP.fetch(probe, limit: 1024, allowHTTP: api.source.allowHTTP, crossOrigin: true, allowPublicHTTP: true)
                 isHLS = head.response.mimeType?.lowercased().contains("mpegurl") == true
             }
             if isHLS {

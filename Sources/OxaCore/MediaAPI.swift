@@ -4,7 +4,7 @@ final class HTTPClient: @unchecked Sendable {
     static let shared = HTTPClient()
     func isVideo(_ url: URL, source: MediaSource) async throws -> Bool {
         var request = URLRequest(url: url); request.httpMethod = "HEAD"
-        let payload = try await BoundedHTTP.fetch(request, limit: 1024, allowHTTP: source.allowHTTP, allowPublicHTTP: source.kind == .direct && source.allowInsecureStreams == true)
+        let payload = try await BoundedHTTP.fetch(request, limit: 1024, allowHTTP: source.allowHTTP, allowPublicHTTP: source.kind == .direct)
         guard (200...299).contains(payload.response.statusCode) else { return false }
         return Self.videoMIME(payload.response.mimeType)
     }

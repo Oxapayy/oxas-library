@@ -14,7 +14,6 @@ struct SourceEditor: View {
     @State private var userID = ""
     @State private var guideURL = ""
     @State private var allowHTTP = false
-    @State private var allowInsecureStreams = false
     @State private var busy = false
     @State private var message: String?
     @State private var connectionTask: Task<Void, Never>?
@@ -23,7 +22,7 @@ struct SourceEditor: View {
             Form {
                 if existing == nil {
                     Section {
-                        Button(busy ? "Importing…" : "Import huhu.to") { kind = .website; endpoint = "https://huhu.to"; name = "huhu.to"; username = ""; password = ""; token = ""; allowHTTP = false; allowInsecureStreams = false; connect() }.disabled(busy).fontWeight(.semibold)
+                        Button(busy ? "Importing…" : "Import huhu.to") { kind = .website; endpoint = "https://huhu.to"; name = "huhu.to"; username = ""; password = ""; token = ""; allowHTTP = false; connect() }.disabled(busy).fontWeight(.semibold)
                     } header: { Text("Quick start") } footer: { Text("Import the library, or connect your own server below.") }
                 }
                 Section {
@@ -46,9 +45,6 @@ struct SourceEditor: View {
                 Section {
                     Toggle("Allow local HTTP", isOn: $allowHTTP).tint(OxaTheme.accent).accessibilityIdentifier("source-http")
                 } footer: { Text(allowHTTP ? "HTTP does not encrypt your login or media traffic. Use it only on a trusted local network. Internet addresses require HTTPS." : "HTTPS verifies your server and encrypts the connection. Enable local HTTP only if your home server needs it.") }
-                if [.website, .m3u, .xtream, .direct].contains(kind) {
-                    Section { Toggle("Allow HTTP streams", isOn: $allowInsecureStreams).tint(OxaTheme.accent) } footer: { Text("Some live-TV providers use unencrypted media links. Enable only if you trust the source. Server login and catalog requests still require HTTPS outside your home network.") }
-                }
                 if let message { Section { Text(message).foregroundStyle(.white).font(.subheadline).accessibilityIdentifier("source-error") } }
                 Section { Text("Watch history and favorites stay on this iPhone unless you enable optional account sync.").font(.footnote).foregroundStyle(OxaTheme.secondary) }
 
@@ -61,7 +57,7 @@ struct SourceEditor: View {
                 .interactiveDismissDisabled(busy)
                 .onAppear {
                     if let existing {
-                        kind = existing.kind; name = existing.name; allowHTTP = existing.allowHTTP; allowInsecureStreams = existing.allowInsecureStreams == true
+                        kind = existing.kind; name = existing.name; allowHTTP = existing.allowHTTP
                         do { let saved = try store.vault.credentials(existing.id); endpoint = saved.endpoint; username = saved.username; password = saved.password; token = saved.token; userID = saved.userID; guideURL = saved.guideURL }
                         catch { message = store.safeMessage(error) }
                     }
@@ -73,7 +69,7 @@ struct SourceEditor: View {
                         connectionTask = Task {
                             do {
                                 let credentials = Credentials(endpoint: endpoint.trimmingCharacters(in: .whitespacesAndNewlines), username: username, password: password, token: token, userID: userID, guideURL: guideURL.trimmingCharacters(in: .whitespacesAndNewlines))
-                                try await store.addSource(name: name, kind: kind, credentials: credentials, allowHTTP: allowHTTP, existing: existing, allowInsecureStreams: allowInsecureStreams)
+                                try await store.addSource(name: name, kind: kind, credentials: credentials, allowHTTP: allowHTTP, existing: existing, allowInsecureStreams: true)
                                 dismiss()
                             } catch { message = store.safeMessage(error) }
                             busy = false

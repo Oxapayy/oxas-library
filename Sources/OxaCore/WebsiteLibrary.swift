@@ -246,12 +246,12 @@ struct WebsiteLibrary {
                 var format = (body["format"] as? String)?.lowercased()
                 if ["m3u8", "mpegurl"].contains(format ?? "") { format = "hls" }
                 guard !["dash", "webm", "mkv"].contains(format ?? "") else { throw OxaError.message("This server offers a format that the native iPhone player cannot use. Choose another server.") }
-                try await NetworkPolicy.validate(url, allowHTTP: source.allowHTTP, publicOnly: !URLPolicy.isLocal(endpoint.host ?? ""), allowPublicHTTP: source.allowInsecureStreams == true)
+                try await NetworkPolicy.validate(url, allowHTTP: source.allowHTTP, publicOnly: !URLPolicy.isLocal(endpoint.host ?? ""), allowPublicHTTP: true)
                 let headers = safeHeaders(candidate.headers.merging(body["headers"] as? [String: String] ?? [:]) { _, new in new })
                 if format == nil {
                     var request = URLRequest(url: url); request.httpMethod = "HEAD"
                     for (key, value) in headers { request.setValue(value, forHTTPHeaderField: key) }
-                    let probe = try await BoundedHTTP.fetch(request, limit: 1024, allowHTTP: source.allowHTTP, publicOnly: !URLPolicy.isLocal(endpoint.host ?? ""), crossOrigin: true, allowPublicHTTP: source.allowInsecureStreams == true)
+                    let probe = try await BoundedHTTP.fetch(request, limit: 1024, allowHTTP: source.allowHTTP, publicOnly: !URLPolicy.isLocal(endpoint.host ?? ""), crossOrigin: true, allowPublicHTTP: true)
                     guard (200...299).contains(probe.response.statusCode), HTTPClient.videoMIME(probe.response.mimeType) else { throw OxaError.message("This server returned a web page instead of a playable video. Choose another server.") }
                     if probe.response.mimeType?.lowercased().contains("mpegurl") == true { format = "hls" }
                 }

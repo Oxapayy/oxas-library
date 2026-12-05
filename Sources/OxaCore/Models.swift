@@ -141,14 +141,17 @@ enum URLPolicy {
         }
         return url
     }
+    /// Media links may use plain HTTP: many file hosts and live-TV providers offer nothing else.
+    /// Server logins and catalog requests go through `validate`, which keeps HTTPS for internet servers.
     static func validateStream(_ text: String, source: MediaSource) throws -> URL {
-        if let url = URL(string: text), url.scheme?.lowercased() == "http", source.allowInsecureStreams == true {
-            var secure = URLComponents(url: url, resolvingAgainstBaseURL: true)!; secure.scheme = "https"
-            _ = try validate(secure.url!.absoluteString, allowHTTP: false)
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let url = URL(string: trimmed), url.scheme?.lowercased() == "http", var secure = URLComponents(url: url, resolvingAgainstBaseURL: true) {
+            secure.scheme = "https"   // the same checks as an HTTPS link: a host and no embedded login
+            guard let check = secure.url else { throw OxaError.message("Enter a valid HTTP or HTTPS URL without embedded login credentials.") }
+            _ = try validate(check.absoluteString, allowHTTP: false)
             return url
         }
-        do { return try validate(text, allowHTTP: source.allowHTTP) }
-        catch { if URL(string: text)?.scheme == "http" { throw OxaError.message("This stream uses unencrypted HTTP. Enable Allow HTTP streams for this source to play it, or choose an HTTPS server.") }; throw error }
+        return try validate(trimmed, allowHTTP: source.allowHTTP)
     }
     static func isLocal(_ host: String) -> Bool {
         let host = host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
