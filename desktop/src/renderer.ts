@@ -1,5 +1,4 @@
-import Hls from "hls.js";
-import mpegts from "mpegts.js";
+import type Hls from "hls.js";
 import {
   SimilarityIndex,
   becauseYouWatched,
@@ -10,7 +9,34 @@ import {
   seedSignature,
   watchAgain,
 } from "./shelves";
-mpegts.LoggingControl.enableAll = false;
+// The stream players are large; they load on first use (and are fetched ahead
+// while a title page is open), so the library opens without them.
+let hlsModule: Promise<typeof import("hls.js").default> | undefined,
+  transportModule: Promise<typeof import("mpegts.js").default> | undefined;
+const loadHls = () =>
+  (hlsModule ??= import("hls.js").then(
+    (m) => m.default,
+    (e) => {
+      hlsModule = undefined;
+      throw e;
+    },
+  ));
+const loadTransport = () =>
+  (transportModule ??= import("mpegts.js").then(
+    (m) => {
+      m.default.LoggingControl.enableAll = false;
+      return m.default;
+    },
+    (e) => {
+      transportModule = undefined;
+      throw e;
+    },
+  ));
+function prefetchPlayers() {
+  const load = () => void loadHls().catch(() => {});
+  if ("requestIdleCallback" in window) requestIdleCallback(load);
+  else setTimeout(load, 1000);
+}
 declare global {
   interface Window {
     oxa: {
@@ -33,8 +59,23 @@ const esc = (v: any) =>
         c
       ]!,
   );
-const cmd = (action: string, args: any = {}) =>
-  window.oxa.command(action, args);
+// Identical read requests that are already on their way share one answer
+// (double clicks, repeated Enter, a redraw while loading), so the server is
+// never asked twice and "load more" never appends the same page twice.
+const shared = new Set(["state", "detail", "season", "search", "more"]),
+  inflight = new Map<string, Promise<any>>();
+const cmd = (action: string, args: any = {}): Promise<any> => {
+  if (!shared.has(action)) return window.oxa.command(action, args);
+  const key = action + " " + JSON.stringify(args);
+  let pending = inflight.get(key);
+  if (!pending) {
+    pending = Promise.resolve(window.oxa.command(action, args)).finally(() =>
+      inflight.delete(key),
+    );
+    inflight.set(key, pending);
+  }
+  return pending;
+};
 const time = (s: number) => {
   s = Math.max(0, Math.floor(s || 0));
   return s >= 3600
@@ -45,6 +86,8 @@ const bytes = (n: number) =>
   n > 1073741824
     ? `${(n / 1073741824).toFixed(1)} GB`
     : `${Math.round((n || 0) / 1048576)} MB`;
+const stationIcon =
+  '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="2" y="4" width="20" height="14" rx="2"/><path d="M8 22h8M12 18v4"/></svg>';
 const icons: any = {
   Library:
     '<rect x="4" y="6" width="16" height="15" rx="3"/><path d="M7 3h10M8 10h8"/>',
@@ -146,9 +189,11 @@ function allowedMediaURL(raw: string, caption = false, direct = false) {
     return false;
   }
 }
-const image = (url: string, alt = "", cls = "") =>
+// Images below the fold load when they come near the screen; the first hero
+// image is the largest thing on screen, so it loads first instead.
+const image = (url: string, alt = "", cls = "", first = false) =>
   allowedMediaURL(url)
-    ? `<img src="${esc(url)}" alt="${esc(alt)}" class="${esc(cls)}" loading="lazy" decoding="async">`
+    ? `<img src="${esc(url)}" alt="${esc(alt)}" class="${esc(cls)}" ${first ? 'fetchpriority="high"' : 'loading="lazy"'} decoding="async">`
     : "";
 const episodeLabel = (m: any) =>
   m.kind === "episode"
@@ -277,11 +322,15 @@ function tone(text: string) {
   for (const c of String(text)) h = (h * 31 + c.charCodeAt(0)) | 0;
   return Math.abs(h) % 8;
 }
-function art(m: any, wide = false, cls = "") {
+function art(m: any, wide = false, cls = "", first = false) {
   const name = m.seriesTitle || m.title;
   return (
-    image(wide ? m.backdrop || m.poster : m.poster || m.backdrop, "", cls) ||
-    `<span class="fallback tone-${tone(name)}">${esc(name)}</span>`
+    image(
+      wide ? m.backdrop || m.poster : m.poster || m.backdrop,
+      "",
+      cls,
+      first,
+    ) || `<span class="fallback tone-${tone(name)}">${esc(name)}</span>`
   );
 }
 const minutes = (m: any) =>
@@ -296,7 +345,7 @@ function heroSlide(m: any, kicker: string, index: number) {
     name = m.seriesTitle || m.title,
     going = resuming(m),
     meta = [episodeLabel(m), minutes(m)].filter(Boolean).join(" · ");
-  return `<section class="hero-slide" data-slide="${index}" data-id="${esc(m.id)}" aria-label="${esc(name)}"><div class="hero-art" aria-hidden="true">${art(m, true)}</div><div class="hero-copy">${kicker ? `<h2 class="hero-kicker">${esc(kicker)}</h2>` : ""}<h3 class="hero-title">${esc(name)}</h3><p class="hero-meta">${esc(meta)}</p>${listed.overview || m.overview ? `<p class="hero-overview">${esc(m.overview || listed.overview)}</p>` : ""}${going ? `${progressBar(m)}<small>${time(m.progress.seconds)} · ${time(Math.max(0, m.progress.duration - m.progress.seconds))} left</small>` : ""}<div class="hero-actions">${button(going ? "Resume" : "Play", "play", { id: m.id }, true)}<span class="glass-pill">${iconButton(listed.favorite ? "check" : "plus", "favorite", { id: listed.id }, listed.favorite ? `Remove ${listed.title} from watchlist` : `Add ${listed.title} to watchlist`)}${iconButton("info", "detail", { id: listed.id }, `Details for ${listed.title}`)}</span></div></div></section>`;
+  return `<section class="hero-slide" data-slide="${index}" data-id="${esc(m.id)}" aria-label="${esc(name)}"><div class="hero-art" aria-hidden="true">${art(m, true, "", index === 0)}</div><div class="hero-copy">${kicker ? `<h2 class="hero-kicker">${esc(kicker)}</h2>` : ""}<h3 class="hero-title">${esc(name)}</h3><p class="hero-meta">${esc(meta)}</p>${listed.overview || m.overview ? `<p class="hero-overview">${esc(m.overview || listed.overview)}</p>` : ""}${going ? `${progressBar(m)}<small>${time(m.progress.seconds)} · ${time(Math.max(0, m.progress.duration - m.progress.seconds))} left</small>` : ""}<div class="hero-actions">${button(going ? "Resume" : "Play", "play", { id: m.id }, true)}<span class="glass-pill">${iconButton(listed.favorite ? "check" : "plus", "favorite", { id: listed.id }, listed.favorite ? `Remove ${listed.title} from watchlist` : `Add ${listed.title} to watchlist`)}${iconButton("info", "detail", { id: listed.id }, `Details for ${listed.title}`)}</span></div></div></section>`;
 }
 function heroStage(slides: { m: any; kicker: string }[], bar: string) {
   const key = slides.map((x) => x.m.id).join(",");
@@ -674,7 +723,7 @@ function iptv() {
         minute: "2-digit",
       }),
     nowCard = (r: any) => {
-      const body = `<span class="station-row">${image(r.channel.poster) || '<span class="station" aria-hidden="true">▱</span>'}<strong>${esc(r.channel.title)}</strong></span><span class="now-title">${esc(r.program.title)}</span><progress max="${r.program.end - r.program.start}" value="${now - r.program.start}" aria-label="Programme progress"></progress><small>${r.next ? `Next ${esc(clock(r.next.start))} · ${esc(r.next.title)}` : `Until ${esc(clock(r.program.end))}`}</small>`;
+      const body = `<span class="station-row">${image(r.channel.poster) || `<span class="station" aria-hidden="true">${stationIcon}</span>`}<strong>${esc(r.channel.title)}</strong></span><span class="now-title">${esc(r.program.title)}</span><progress max="${r.program.end - r.program.start}" value="${now - r.program.start}" aria-label="Programme progress"></progress><small>${r.next ? `Next ${esc(clock(r.next.start))} · ${esc(r.next.title)}` : `Until ${esc(clock(r.program.end))}`}</small>`;
       const live = livePlay(r.channel);
       return live.startsWith("<a")
         ? `<a class="now-card" href="https://huhu.to/#/channels" target="_blank" rel="noopener noreferrer">${body}</a>`
@@ -719,7 +768,7 @@ function iptv() {
             const p = channelPrograms
               .get(m.id)
               ?.find((p: any) => p.start <= now && p.end > now);
-            return `<article class="channel">${image(m.poster) || '<span class="station" aria-hidden="true">▱</span>'}<div class="text"><strong>${esc(m.title)}</strong>${p?.title || m.group ? `<small>${esc(p?.title || m.group)}</small>` : ""}${p ? `<progress max="${p.end - p.start}" value="${now - p.start}"></progress>` : ""}${button("Program Guide", "guide", { id: m.id })}</div>${livePlay(m)}${button(m.favorite ? "★" : "☆", "favorite", { id: m.id })}</article>`;
+            return `<article class="channel">${image(m.poster) || `<span class="station" aria-hidden="true">${stationIcon}</span>`}<div class="text"><strong>${esc(m.title)}</strong>${p?.title || m.group ? `<small>${esc(p?.title || m.group)}</small>` : ""}${p ? `<progress max="${p.end - p.start}" value="${now - p.start}"></progress>` : ""}${button("Program Guide", "guide", { id: m.id })}</div>${livePlay(m)}${button(m.favorite ? "★" : "☆", "favorite", { id: m.id })}</article>`;
           })
           .join(
             "",
@@ -769,7 +818,7 @@ function settings() {
     a = state.account;
   return (
     heading("Settings") +
-    `<div class="settings-layout"><section class="setting-section"><div><h3>Your account</h3><p>Optional account sync, watch history and watchlist across your devices.</p></div><div class="panel"><div class="row"><div class="text"><strong>${esc(a.email || "Continue as a guest")}</strong><small>${esc(a.signedIn ? (a.unlocked ? "Account sync ready" : "Connecting to your account") : "Your library is saved on this device.")}</small></div>${button(a.signedIn ? "Manage" : "Sign in", "account.open")}</div>${a.signedIn ? `<div class="row"><div class="text"><small>${esc(a.message || (a.syncing ? "Syncing…" : "Your local changes are saved."))}</small></div>${button("Sync Now", "sync")}</div>` : ""}</div></section><section class="setting-section"><div><h3>Sources</h3><p>Connect several libraries in one place. Refreshing keeps your watch progress.</p></div><div><div class="panel">${state.sources.map((s: any) => `<div class="row"><div class="text"><strong>${esc(s.name)}</strong><small>${esc(s.kind)} · ${esc(s.host)}</small>${s.refreshing ? '<small class="busy">Refreshing</small>' : ""}${s.error ? `<p class="error">${esc(s.error)}</p>` : ""}<div class="source-actions">${button("Refresh", "refresh", { id: s.id })}${button("Edit", "source.form", { id: s.id })}<button class="danger" data-action="source.confirm-remove" data-args="${esc(JSON.stringify({ id: s.id }))}">Remove</button></div>${providerAssistance(s.id, "settings")}</div></div>`).join("") || "<p>No sources connected.</p>"}${button("+ Add Source", "source.form")}</div></div></section><section class="setting-section"><div><h3>Playback</h3><p>Language preferences apply when those tracks are available. Change tracks in the player at any time.</p></div><div class="panel"><label class="row check"><span class="text">Play next episode automatically</span><input id="autoplay" role="switch" type="checkbox" ${p.autoplay ? "checked" : ""}></label><label class="row"><span class="text">Audio language</span><select id="audio-language"><option value="en" ${p.audioLanguage === "en" ? "selected" : ""}>English</option><option value="de" ${p.audioLanguage === "de" ? "selected" : ""}>German</option></select></label><label class="row"><span class="text">Subtitle language</span><select id="subtitle-language">${[
+    `<div class="settings-layout"><section class="setting-section"><div><h3>Your account</h3><p>Optional account sync, watch history and watchlist across your devices.</p></div><div class="panel"><div class="row"><div class="text"><strong>${esc(a.email || "Continue as a guest")}</strong><small>${esc(a.signedIn ? (a.unlocked ? "Account sync ready" : "Connecting to your account") : "Your library is saved on this device.")}</small></div>${button(a.signedIn ? "Manage" : "Sign in", "account.open")}</div>${a.signedIn ? `<div class="row"><div class="text"><small>${esc(a.message || (a.syncing ? "Syncing…" : "Your local changes are saved."))}</small></div>${button("Sync Now", "sync")}</div>` : ""}</div></section><section class="setting-section"><div><h3>Sources</h3><p>Connect several libraries in one place. Refreshing keeps your watch progress.</p></div><div><div class="panel">${state.sources.map((s: any) => `<div class="row"><div class="text"><strong>${esc(s.name)}</strong><small>${esc(s.kind)} · ${esc(s.host)}</small>${s.refreshing ? '<small class="busy">Refreshing</small>' : ""}${s.error ? `<p class="error">${esc(s.error)}</p>` : ""}<div class="source-actions">${button("Refresh", "refresh", { id: s.id })}${button("Edit", "source.form", { id: s.id })}<button class="danger" data-action="source.confirm-remove" data-args="${esc(JSON.stringify({ id: s.id }))}">Remove</button></div>${providerAssistance(s.id, "settings")}</div></div>`).join("") || "<p>No sources yet. Add one to fill your library.</p>"}${button("+ Add Source", "source.form")}</div></div></section><section class="setting-section"><div><h3>Playback</h3><p>Language preferences apply when those tracks are available. Change tracks in the player at any time.</p></div><div class="panel"><label class="row check"><span class="text">Play next episode automatically</span><input id="autoplay" role="switch" type="checkbox" ${p.autoplay ? "checked" : ""}></label><label class="row"><span class="text">Audio language</span><select id="audio-language"><option value="en" ${p.audioLanguage === "en" ? "selected" : ""}>English</option><option value="de" ${p.audioLanguage === "de" ? "selected" : ""}>German</option></select></label><label class="row"><span class="text">Subtitle language</span><select id="subtitle-language">${[
       ["off", "Off"],
       ["en", "English"],
       ["de", "German"],
@@ -792,8 +841,16 @@ function sheet(title: string, html: string, cls = "") {
 }
 async function openDetail(id: string) {
   visibleCounts.delete("episodes");
-  sheet("Loading…", '<p class="busy">Reading this title</p>');
+  // Show what is already known (artwork and title) at once; the rest of the
+  // page is a placeholder in its final shape until the details arrive.
+  const known = state.media.find((m: any) => m.id === id);
+  sheet(
+    known?.kind === "series" ? "Series" : "Details",
+    `<div class="detail-hero"><div class="detail-art-wrap" aria-hidden="true">${known ? art(known, true, "detail-art") : ""}</div><div class="detail-title"><h1>${esc(known?.seriesTitle || known?.title || "")}</h1></div></div><div class="detail-body" aria-busy="true"><p class="sr-only" role="status">Loading this title</p><div class="skeleton-actions" aria-hidden="true"><span class="skeleton pill"></span><span class="skeleton pill short"></span></div><span class="skeleton line" aria-hidden="true"></span><span class="skeleton line" aria-hidden="true"></span><span class="skeleton line short" aria-hidden="true"></span></div>`,
+    "detail-sheet",
+  );
   try {
+    prefetchPlayers();
     detailData = await cmd("detail", { id });
     seasonNumber =
       detailData.seasons[0]?.number || detailData.episodes[0]?.season || 1;
@@ -1057,7 +1114,12 @@ async function showPlayer(result: any) {
     track.default = true;
     video.append(track);
   }
-  if (result.format === "hls" && Hls.isSupported()) {
+  const transportFormat = ["mpegts", "ts", "flv"].includes(result.format);
+  const Hls = result.format === "hls" ? await loadHls() : undefined,
+    mpegts = transportFormat ? await loadTransport() : undefined;
+  // Closed or replaced while a player was loading.
+  if (playback !== result) return;
+  if (Hls?.isSupported()) {
     hls = new Hls({ enableWorker: false, backBufferLength: 60 });
     hls.loadSource(result.url);
     hls.attachMedia(video);
@@ -1070,10 +1132,7 @@ async function showPlayer(result: any) {
     hls.on(Hls.Events.ERROR, (_e, data) => {
       if (data.fatal) playError();
     });
-  } else if (
-    ["mpegts", "ts", "flv"].includes(result.format) &&
-    mpegts.isSupported()
-  ) {
+  } else if (mpegts?.isSupported()) {
     transportPlayer = mpegts.createPlayer(
       {
         type: result.format === "flv" ? "flv" : "mpegts",
@@ -1528,7 +1587,28 @@ document.addEventListener("click", (event: any) => {
         $("#up-next").hidden = true;
         return;
       }
-      const result = await cmd(a, args);
+      // The watchlist changes on screen at once; if saving fails, it changes
+      // back and the error is shown.
+      const flipped =
+        a === "favorite"
+          ? state.media.find((m: any) => m.id === args.id)
+          : undefined;
+      const flip = () => {
+        flipped.favorite = !flipped.favorite;
+        render();
+        if (detailData?.media?.id === flipped.id && $("#sheet").open) {
+          detailData.media.favorite = flipped.favorite;
+          drawDetail();
+        }
+      };
+      if (flipped) flip();
+      let result;
+      try {
+        result = await cmd(a, args);
+      } catch (e) {
+        if (flipped) flip();
+        throw e;
+      }
       if (["source.remove", "transfer.delete"].includes(a)) $("#sheet").close();
       if (a === "signout") {
         $("#account").close();
@@ -1666,21 +1746,29 @@ document.addEventListener("change", (event: any) => {
     }
   });
 });
+// Typing redraws once the user pauses, not on every key, so filtering a large
+// library never stalls the field.
+let typingTimer: any;
+function renderAfterTyping(id: string) {
+  clearTimeout(typingTimer);
+  typingTimer = setTimeout(() => {
+    const pos = $("#" + id)?.selectionStart ?? null;
+    render();
+    const field = $("#" + id);
+    if (!field) return;
+    field.focus();
+    if (pos !== null) field.setSelectionRange(pos, pos);
+  }, 150);
+}
 document.addEventListener("input", (event: any) => {
   if (event.target.id === "channel-query") {
     query = event.target.value;
-    const pos = event.target.selectionStart;
-    render();
-    $("#channel-query").focus();
-    $("#channel-query").setSelectionRange(pos, pos);
+    renderAfterTyping("channel-query");
   }
   if (event.target.id === "search-query") {
     query = event.target.value;
     searchRows = [];
-    const pos = event.target.selectionStart;
-    render();
-    $("#search-query").focus();
-    $("#search-query").setSelectionRange(pos, pos);
+    renderAfterTyping("search-query");
   }
 });
 document.addEventListener("keydown", (e: KeyboardEvent) => {

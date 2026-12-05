@@ -1,4 +1,11 @@
-import { createClient } from "@supabase/supabase-js";
+// The account library is a large part of the app's code and guests never need
+// it, so it loads when an account is used, not when the app opens.
+let supabase: Promise<typeof import("@supabase/supabase-js")> | undefined;
+const loadSupabase = () =>
+  (supabase ??= import("@supabase/supabase-js").catch((e) => {
+    supabase = undefined;
+    throw e;
+  }));
 import type { BrowserDisk as Disk } from "./storage";
 import {
   createVault,
@@ -65,10 +72,18 @@ export class BrowserCloud {
     public disk: Disk,
     public switched: () => void,
     public changed: () => void,
-  ) {
-    this.client = this.newClient();
+  ) {}
+  // The account client, created on first use for the current sign-in epoch.
+  async api() {
+    if (!this.client) {
+      const { createClient } = await loadSupabase();
+      this.client ??= this.newClient(createClient);
+    }
+    return this.client;
   }
-  private newClient() {
+  private newClient(
+    createClient: typeof import("@supabase/supabase-js").createClient,
+  ) {
     const disk = this.disk,
       epoch = this.authEpoch;
     const diskStorage = {
@@ -158,7 +173,10 @@ export class BrowserCloud {
         this.key = cached.key ? fromBase64(cached.key) : undefined;
         this.switched();
       }
-      const { data, error } = await this.client.auth.getUser();
+      // A guest without a stored session has nothing to restore.
+      if (!this.identity && !Object.keys(this.disk.read("auth", {})).length)
+        return;
+      const { data, error } = await (await this.api()).auth.getUser();
       if (epoch !== this.epoch) return;
       if (error || !data.user) {
         this.message =
@@ -214,9 +232,11 @@ export class BrowserCloud {
     );
   }
   async fetchSettings(userID = this.identity?.id) {
-    const { data, error } = await this.client
+    const { data, error } = await (
+      await this.api()
+    )
       .from("vault_settings")
-      .select("*")
+      .select("user_id,generation,salt,wrapped_key,iterations")
       .eq("user_id", userID)
       .maybeSingle();
     if (error) throw Error("Could not load encrypted account settings.");
@@ -238,7 +258,9 @@ export class BrowserCloud {
       await this.disk.flushPending();
     if (action === "signup") {
       if (password.length < 10) throw Error("Use at least 10 characters.");
-      const { error } = await this.client.auth.signUp({ email, password });
+      const { error } = await (
+        await this.api()
+      ).auth.signUp({ email, password });
       if (error) throw Error(error.message);
       return {
         verification: true,
@@ -246,7 +268,9 @@ export class BrowserCloud {
       };
     }
     if (action === "resend") {
-      const { error } = await this.client.auth.resend({
+      const { error } = await (
+        await this.api()
+      ).auth.resend({
         type: "signup",
         email,
       });
@@ -254,7 +278,9 @@ export class BrowserCloud {
       return { message: "A new code was requested." };
     }
     if (action === "forgot") {
-      const { error } = await this.client.auth.resetPasswordForEmail(email);
+      const { error } = await (
+        await this.api()
+      ).auth.resetPasswordForEmail(email);
       if (error) throw Error(error.message);
       return {
         recovery: true,
@@ -262,7 +288,9 @@ export class BrowserCloud {
       };
     }
     if (action === "verify") {
-      const { data, error } = await this.client.auth.verifyOtp({
+      const { data, error } = await (
+        await this.api()
+      ).auth.verifyOtp({
         email,
         token: String(args.code || "").trim(),
         type: args.recovery ? "recovery" : "email",
@@ -278,7 +306,9 @@ export class BrowserCloud {
       return this.attach(data.user, password, !!args.includeGuest);
     }
     if (action === "signin") {
-      const { data, error } = await this.client.auth.signInWithPassword({
+      const { data, error } = await (
+        await this.api()
+      ).auth.signInWithPassword({
         email,
         password,
       });
@@ -298,9 +328,9 @@ export class BrowserCloud {
       if (password.length < 10) throw Error("Use at least 10 characters.");
       const {
         data: { user },
-      } = await this.client.auth.getUser();
+      } = await (await this.api()).auth.getUser();
       if (!user) throw Error("Recovery session expired.");
-      const { error } = await this.client.auth.updateUser({ password });
+      const { error } = await (await this.api()).auth.updateUser({ password });
       if (error) throw Error(error.message);
       this.recovery = false;
       return this.attach(user, password, false);
@@ -308,7 +338,7 @@ export class BrowserCloud {
     if (action === "password") {
       if (!this.identity) throw Error("Sign in first.");
       if (password.length < 10) throw Error("Use at least 10 characters.");
-      const { error } = await this.client.auth.updateUser({ password });
+      const { error } = await (await this.api()).auth.updateUser({ password });
       if (error) throw Error(error.message);
       return {
         message: "Password changed. Your library and connections are kept.",
@@ -329,7 +359,9 @@ export class BrowserCloud {
         return;
       }
     }
-    const { data, error } = await this.client
+    const { data, error } = await (
+      await this.api()
+    )
       .from("vault_settings")
       .update(replacement)
       .eq("user_id", this.identity.id)
@@ -359,7 +391,9 @@ export class BrowserCloud {
         throw Error("The account changed. Sign in again.");
       if (!settings) {
         const fresh = await createVault(user.id, uuid());
-        const { error } = await this.client
+        const { error } = await (
+          await this.api()
+        )
           .from("vault_settings")
           .insert(fresh.settings);
         if (epoch !== this.epoch)
@@ -495,17 +529,17 @@ export class BrowserCloud {
     this.timer = undefined;
     try {
       try {
-        await this.client.auth.signOut({ scope: "local" });
+        await (await this.api()).auth.signOut({ scope: "local" });
       } catch {
         /* Local sign-out also works while offline. */
       }
       if (epoch !== this.epoch)
         throw Error("The account changed. Retry signing out.");
       await this.disk.flushPending();
-      this.client.auth.stopAutoRefresh?.();
+      this.client?.auth.stopAutoRefresh?.();
       this.authEpoch++;
       await this.disk.commitSwitch(staged, { auth: {}, account: null });
-      this.client = this.newClient();
+      this.client = undefined;
       this.identity = undefined;
       this.key = undefined;
       this.settings = undefined;
@@ -515,8 +549,7 @@ export class BrowserCloud {
       this.changed();
     } catch (error) {
       if (epoch === this.epoch) {
-        if (previousAuthEpoch !== this.authEpoch)
-          this.client = this.newClient();
+        if (previousAuthEpoch !== this.authEpoch) this.client = undefined;
         this.transitionFailed = true;
         this.message =
           "Sign-out could not complete. Your saved library is kept. Check local storage and retry.";
@@ -531,12 +564,16 @@ export class BrowserCloud {
     await this.bootPromise;
     if (!this.identity) throw Error("Sign in first.");
     const owner = this.identity.id.toLowerCase();
-    const { error } = await this.client.auth.signInWithPassword({
+    const { error } = await (
+      await this.api()
+    ).auth.signInWithPassword({
       email: this.identity.email,
       password,
     });
     if (error) throw Error("Re-enter your current password.");
-    const result = await this.client.functions.invoke("delete-account", {
+    const result = await (
+      await this.api()
+    ).functions.invoke("delete-account", {
       method: "DELETE",
       body: {},
     });
@@ -744,7 +781,7 @@ export class BrowserCloud {
           repulled = false,
           conflicts: any[] = [];
         for (let page = 0; page < 100; page++) {
-          const client = this.client;
+          const client = await this.api();
           const { data: sessionData, error: sessionError } =
             await client.auth.getSession();
           if (

@@ -2,33 +2,64 @@ import Foundation
 import Security
 import CryptoKit
 
+/// Secrets (server logins, the account session and the local library key) live in
+/// files inside this app's container: protected by iOS Data Protection, excluded
+/// from backups and readable only on this device. Older versions kept them in the
+/// Keychain; each one moves over the first time it is read.
 final class Vault {
     var namespace = ""
-    static let service = "app.oxas.library"
+    let directory: URL
+    init(directory: URL? = nil) { self.directory = directory ?? Self.defaultDirectory }
+    static let defaultDirectory: URL = {
+        let base = (try? FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)) ?? FileManager.default.temporaryDirectory
+        return base.appendingPathComponent("Oxa", isDirectory: true).appendingPathComponent("Secrets", isDirectory: true)
+    }()
+    private func file(_ key: String) -> URL {
+        directory.appendingPathComponent(SHA256.hash(data: Data((namespace + key).utf8)).map { String(format: "%02x", $0) }.joined())
+    }
     func read(_ key: String) throws -> Data? {
-        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: Self.service, kSecAttrAccount as String: namespace + key, kSecReturnData as String: true, kSecMatchLimit as String: kSecMatchLimitOne]
-        var result: CFTypeRef?
-        let status = SecItemCopyMatching(query as CFDictionary, &result)
-        if status == errSecItemNotFound { return nil }
-        guard status == errSecSuccess else { throw OxaError.message("Secure storage is unavailable. Unlock your iPhone and try again.") }
-        return result as? Data
+        let url = file(key)
+        if FileManager.default.fileExists(atPath: url.path) {
+            do { return try Data(contentsOf: url) } catch { throw OxaError.message("Secure storage is unavailable. Unlock your iPhone and try again.") }
+        }
+        guard let moved = try LegacyKeychain.read(namespace + key) else { return nil }
+        try write(moved, key: key)
+        LegacyKeychain.remove(namespace + key)
+        return moved
     }
     func write(_ data: Data, key: String) throws {
-        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: Self.service, kSecAttrAccount as String: namespace + key]
-        let update: [String: Any] = [kSecValueData as String: data, kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
-        var status = SecItemUpdate(query as CFDictionary, update as CFDictionary)
-        if status == errSecItemNotFound { status = SecItemAdd(query.merging(update) { _, new in new } as CFDictionary, nil) }
-        guard status == errSecSuccess else { throw OxaError.message("Could not save to secure storage.") }
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            var folder = directory; var values = URLResourceValues(); values.isExcludedFromBackup = true; try folder.setResourceValues(values)
+            try data.write(to: file(key), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        } catch { throw OxaError.message("Could not save to secure storage.") }
     }
     func remove(_ key: String) throws {
-        let status = SecItemDelete([kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: Self.service, kSecAttrAccount as String: namespace + key] as CFDictionary)
-        guard status == errSecSuccess || status == errSecItemNotFound else { throw OxaError.message("Could not remove the saved credentials.") }
+        let url = file(key)
+        do { if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) } } catch { throw OxaError.message("Could not remove the saved credentials.") }
+        LegacyKeychain.remove(namespace + key)
     }
     func credentials(_ id: UUID) throws -> Credentials {
         guard let data = try read(id.uuidString) else { throw OxaError.message("Reconnect this source in Settings.") }
         return try JSONDecoder().decode(Credentials.self, from: data)
     }
     func save(_ credentials: Credentials, id: UUID) throws { try write(JSONEncoder().encode(credentials), key: id.uuidString) }
+}
+/// Read-and-delete access to secrets saved by versions before 1.5. Nothing new is
+/// written to the Keychain; once every item has moved, this finds nothing.
+private enum LegacyKeychain {
+    static let service = "app.oxas.library"
+    static func read(_ account: String) throws -> Data? {
+        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: account, kSecReturnData as String: true, kSecMatchLimit as String: kSecMatchLimitOne]
+        var result: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        if status == errSecItemNotFound { return nil }
+        guard status == errSecSuccess else { throw OxaError.message("Secure storage is unavailable. Unlock your iPhone and try again.") }
+        return result as? Data
+    }
+    static func remove(_ account: String) {
+        SecItemDelete([kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: account] as CFDictionary)
+    }
 }
 class EncryptedDisk {
     let vault: Vault

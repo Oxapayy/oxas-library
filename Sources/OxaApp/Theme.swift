@@ -143,6 +143,13 @@ struct EmptyPanel: View {
 /// Glass for chrome only (bars, pills, floating controls), never for list items.
 /// iOS 26 uses the system glass; earlier systems use a thin material; Reduce
 /// Transparency gets an opaque fill.
+private struct SolidChrome<S: Shape>: ViewModifier {
+    let shape: S
+    @Environment(\.colorSchemeContrast) private var contrast
+    func body(content: Content) -> some View {
+        content.background(OxaTheme.raised, in: shape).overlay(shape.stroke(OxaTheme.hairline(contrast)))
+    }
+}
 private struct GlassChrome<S: Shape>: ViewModifier {
     let shape: S
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -167,6 +174,8 @@ private struct GlassChrome<S: Shape>: ViewModifier {
 extension View {
     /// Frosted pill used for the top category bar and secondary hero actions.
     func glassPill<S: Shape>(_ shape: S) -> some View { modifier(GlassChrome(shape: shape)) }
+    /// The same pill on a solid page: glass is kept for controls that sit on artwork.
+    func solidPill<S: Shape>(_ shape: S) -> some View { modifier(SolidChrome(shape: shape)) }
 }
 
 /// A selectable pill inside a glass bar.
