@@ -599,6 +599,11 @@ const actions = new Set([
   "metadata.apply",
   "licenses",
   "history.clear",
+  "support.tickets",
+  "support.ticket",
+  "support.open",
+  "support.reply",
+  "support.close",
   "history.remove",
   "update.check",
   "update.download",
@@ -895,6 +900,28 @@ async function execute(action: string, args: any = {}) {
       }
       return true;
     }
+    case "support.tickets":
+      return { tickets: await cloud.supportTickets() };
+    case "support.ticket":
+      return { messages: await cloud.supportMessages(String(args.id)) };
+    case "support.open":
+      await cloud.openSupportTicket(
+        String(args.subject || ""),
+        String(args.body || ""),
+        process.platform === "darwin"
+          ? "mac"
+          : process.platform === "win32"
+            ? "windows"
+            : "unknown",
+        app.getVersion(),
+      );
+      return { ok: true };
+    case "support.reply":
+      await cloud.replySupportTicket(String(args.id), String(args.body || ""));
+      return { ok: true };
+    case "support.close":
+      await cloud.closeSupportTicket(String(args.id));
+      return { ok: true };
     case "history.clear":
     case "history.remove": {
       const gone = forgetHistory(

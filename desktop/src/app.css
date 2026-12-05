@@ -1179,6 +1179,47 @@ button.primary:hover {
   transform: translateX(-100%);
   animation: shimmer 1.4s var(--ease) infinite;
 }
+/* Support tickets */
+.support-list {
+  display: grid;
+  gap: 8px;
+  margin-top: 16px;
+}
+.support-row {
+  display: grid;
+  gap: 2px;
+  width: 100%;
+  min-height: 56px;
+  padding: 12px 14px;
+  text-align: left;
+  border-radius: var(--radius-s);
+}
+.support-row small,
+.support-thread small {
+  color: var(--text-2);
+}
+.support-thread {
+  list-style: none;
+  display: grid;
+  gap: 10px;
+  margin: 16px 0;
+  padding: 0;
+}
+.support-thread li {
+  max-width: 85%;
+  padding: 12px 14px;
+  border-radius: var(--radius-s);
+  background: var(--raised);
+}
+.support-thread li.from-support {
+  justify-self: end;
+  background: #1b2c33;
+}
+.support-thread p {
+  margin: 4px 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 /* Title page placeholder: same shapes as the page it turns into. */
 .skeleton {
   position: relative;

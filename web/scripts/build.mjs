@@ -51,4 +51,12 @@ for (const file of ['main.js', 'app.css', 'web.css']) {
   html = html.replace('/web/' + file, '/web/' + hashed);
 }
 await writeFile('dist/index.html', html);
+// Admin dashboard: its own small bundle, served with no-store, so no hashed names.
+await rm('dist/admin', { recursive: true, force: true });
+await mkdir('dist/admin', { recursive: true });
+await build({
+  entryPoints: ['src/admin/admin.ts'], bundle: true, platform: 'browser', format: 'esm',
+  outfile: 'dist/admin/admin.js', target: ['safari17', 'chrome120', 'firefox120'], minify: true,
+});
+for (const file of ['index.html', 'admin.css']) await copyFile('src/admin/' + file, 'dist/admin/' + file);
 console.log('Built browser client without offline media or private gateway source.');

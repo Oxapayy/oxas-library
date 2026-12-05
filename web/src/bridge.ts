@@ -349,6 +349,11 @@ class BrowserEngine {
         const patch = { partial: true, mediaUpdates: this.getProjection().status(new Set([m.id])) }; for (const fn of listeners) fn(patch);
         return true;
       }
+      case 'support.tickets': return { tickets: await this.cloud.supportTickets() };
+      case 'support.ticket': return { messages: await this.cloud.supportMessages(String(args.id)) };
+      case 'support.open': await this.cloud.openSupportTicket(String(args.subject || ''), String(args.body || ''), 'web', __OXA_VERSION__); return { ok: true };
+      case 'support.reply': await this.cloud.replySupportTicket(String(args.id), String(args.body || '')); return { ok: true };
+      case 'support.close': await this.cloud.closeSupportTicket(String(args.id)); return { ok: true };
       case 'history.clear':
       case 'history.remove': {
         const gone = forgetHistory(this.disk.state, action === 'history.remove' ? this.item(args.id) : undefined);

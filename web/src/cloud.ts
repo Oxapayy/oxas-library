@@ -631,6 +631,78 @@ export class BrowserCloud {
       progress: this.disk.state.progress[m.id],
     });
   }
+  // Support tickets. The database lets an account read only its own tickets and
+  // write only through functions that check ownership and limits.
+  private async supportClient() {
+    if (!this.identity)
+      throw Error("Sign in to your Oxa account to contact support.");
+    return await this.api();
+  }
+  private static supportResult(result: any, fallback: string) {
+    if (result.error) throw Error(result.error.message || fallback);
+    return result.data;
+  }
+  async supportTickets() {
+    const client = await this.supportClient();
+    return BrowserCloud.supportResult(
+      await client
+        .from("support_tickets")
+        .select("id,subject,status,created_at,updated_at")
+        .order("updated_at", { ascending: false }),
+      "Could not load your tickets.",
+    );
+  }
+  async supportMessages(ticket: string) {
+    const client = await this.supportClient();
+    return BrowserCloud.supportResult(
+      await client
+        .from("support_messages")
+        .select("id,author,body,created_at")
+        .eq("ticket_id", ticket)
+        .order("created_at"),
+      "Could not load this ticket.",
+    );
+  }
+  async openSupportTicket(
+    subject: string,
+    body: string,
+    platform: string,
+    version: string,
+  ) {
+    subject = subject.trim();
+    body = body.trim();
+    if (subject.length < 3 || subject.length > 120)
+      throw Error("Write a subject of 3 to 120 characters.");
+    if (!body || body.length > 4000)
+      throw Error("Write a message of up to 4,000 characters.");
+    const client = await this.supportClient();
+    return BrowserCloud.supportResult(
+      await client.rpc("open_support_ticket", {
+        subject,
+        body,
+        platform,
+        app_version: version,
+      }),
+      "Could not send this ticket.",
+    );
+  }
+  async replySupportTicket(ticket: string, body: string) {
+    body = body.trim();
+    if (!body || body.length > 4000)
+      throw Error("Write a reply of up to 4,000 characters.");
+    const client = await this.supportClient();
+    BrowserCloud.supportResult(
+      await client.rpc("reply_support_ticket", { ticket, body }),
+      "Could not send this reply.",
+    );
+  }
+  async closeSupportTicket(ticket: string) {
+    const client = await this.supportClient();
+    BrowserCloud.supportResult(
+      await client.rpc("close_support_ticket", { ticket }),
+      "Could not close this ticket.",
+    );
+  }
   // Tells the account's other devices that these titles have no progress.
   progressRemoved(items: Media[]) {
     for (const m of items)
