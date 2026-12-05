@@ -210,7 +210,17 @@ import AVFoundation
         let maxAge: TimeInterval = ProcessInfo.processInfo.isLowPowerModeEnabled ? 3 * 3600 : 30 * 60
         let due = sources.filter { force || isStale($0, maxAge: maxAge) }
         guard !due.isEmpty else { return }
-        refreshTask = Task { for source in due { await refresh(source) }; refreshTask = nil }
+        // Sources refresh side by side (two at a time in Low Power Mode), so one slow
+        // server no longer holds up the others.
+        let width = ProcessInfo.processInfo.isLowPowerModeEnabled ? 2 : 3
+        refreshTask = Task {
+            await withTaskGroup(of: Void.self) { group in
+                var queue = due[...]
+                for _ in 0..<min(width, queue.count) { if let next = queue.popFirst() { group.addTask { await self.refresh(next) } } }
+                while await group.next() != nil { if let next = queue.popFirst() { group.addTask { await self.refresh(next) } } }
+            }
+            refreshTask = nil
+        }
     }
     func isStale(_ source: MediaSource, maxAge: TimeInterval) -> Bool {
         guard let refreshed = source.refreshedAt, Date().timeIntervalSince(refreshed) < maxAge else { return true }
