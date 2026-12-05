@@ -31,6 +31,7 @@ import {
   ordered,
   nextEpisode,
   episodeChanges,
+  forgetHistory,
   Media,
   Source,
   Credentials,
@@ -302,7 +303,9 @@ async function refresh(id: string) {
         disk.state.media.some(
           (e) =>
             e.sourceID === id &&
-            e.seriesID === m.providerID &&
+            // Episodes synced from another device name their series by a hash.
+            (e.seriesID === m.providerID ||
+              e.seriesID === hash(m.providerID)) &&
             disk.state.progress[e.id]?.seconds > 0,
         ),
     );
@@ -589,6 +592,8 @@ const actions = new Set([
   "metadata.search",
   "metadata.apply",
   "licenses",
+  "history.clear",
+  "history.remove",
   "update.check",
   "update.download",
   "update.install",
@@ -883,6 +888,17 @@ async function execute(action: string, args: any = {}) {
         changed("progress", m.id);
       }
       return true;
+    }
+    case "history.clear":
+    case "history.remove": {
+      const gone = forgetHistory(
+        disk.state,
+        action === "history.remove" ? item(args.id) : undefined,
+      );
+      disk.save();
+      cloud.progressRemoved(gone);
+      changed();
+      return view();
     }
     case "favorite": {
       const m = item(args.id),

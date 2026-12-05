@@ -3,7 +3,7 @@ import { BrowserDisk } from './storage';
 declare const __OXA_VERSION__: string;
 import { BrowserCloud } from './cloud';
 import { libraryView, mergeMedia } from '../../desktop/src/library-view';
-import { kinds, uuid, hash, cloudKey, appleNow, bounded, ordered, nextEpisode, episodeChanges, type Media, type Source, type Credentials } from '../../desktop/src/model';
+import { kinds, uuid, hash, cloudKey, appleNow, bounded, ordered, nextEpisode, episodeChanges, forgetHistory, type Media, type Source, type Credentials } from '../../desktop/src/model';
 
 const BASE = '/web/api/';
 const listeners = new Set<(value: any) => void>();
@@ -205,7 +205,9 @@ class BrowserEngine {
     const check = this.guard(id); this.refreshing.add(id); this.errors.delete(id); this.changed();
     try {
       const result = await this.rpc(id, 'catalog'); check();
-      const followed = this.disk.state.media.filter(m => m.sourceID === id && m.kind === 'series' && this.disk.state.followedSeries?.[id + ':' + m.providerID]);
+      // Series you follow or are watching; episodes synced from another device name their series by a hash.
+      const watching = new Set(this.disk.state.media.filter(e => e.sourceID === id && e.kind === 'episode' && e.seriesID && this.disk.state.progress[e.id]?.seconds > 0).map(e => e.seriesID));
+      const followed = this.disk.state.media.filter(m => m.sourceID === id && m.kind === 'series' && (this.disk.state.followedSeries?.[id + ':' + m.providerID] || watching.has(m.providerID) || watching.has(hash(m.providerID))));
       for (const series of followed.slice(0, 100)) {
         try { const rows = series.websiteItem || source.kind === 'Xtream Codes' ? await this.rpc(id, 'episodes', { media: series }) : result.items.filter(m => m.kind === 'episode' && m.seriesID === series.providerID); check(); episodeChanges(this.disk.state, id, series.providerID, rows); result.items.push(...rows); } catch { /* Retain known episode state if a season is temporarily offline. */ }
       }
@@ -345,6 +347,11 @@ class BrowserEngine {
         this.cloud.progress(m);
         const patch = { partial: true, mediaUpdates: this.getProjection().status(new Set([m.id])) }; for (const fn of listeners) fn(patch);
         return true;
+      }
+      case 'history.clear':
+      case 'history.remove': {
+        const gone = forgetHistory(this.disk.state, action === 'history.remove' ? this.item(args.id) : undefined);
+        this.disk.save(); this.cloud.progressRemoved(gone); await this.disk.flushPending(); this.invalidate(); return this.view();
       }
       case 'favorite': {
         const m = this.item(args.id), present = !this.disk.state.favorites.includes(m.id);
