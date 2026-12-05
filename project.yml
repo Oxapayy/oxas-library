@@ -59,32 +59,8 @@ targets:
         SUPPORTS_MACCATALYST: NO
         SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD: NO
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
-  OxasLibraryTests:
-    type: bundle.unit-test
-    platform: iOS
-    sources: Tests/OxaAppTests
-    dependencies:
-      - target: OxasLibrary
-    settings:
-      base:
-        GENERATE_INFOPLIST_FILE: YES
-        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/OxasLibrary.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/OxasLibrary"
-        BUNDLE_LOADER: "$(TEST_HOST)"
-  OxasLibraryUITests:
-    type: bundle.ui-testing
-    platform: iOS
-    sources: Tests/OxaUITests
-    dependencies:
-      - target: OxasLibrary
-    settings:
-      base:
-        GENERATE_INFOPLIST_FILE: YES
-        TEST_TARGET_NAME: OxasLibrary
 schemes:
   OxasLibrary:
     build:
       targets:
         OxasLibrary: all
-        OxasLibraryUITests: [test]
-    test:
-      targets: [OxasLibraryTests, OxasLibraryUITests]

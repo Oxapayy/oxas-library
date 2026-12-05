@@ -1,13 +1,13 @@
 name: Desktop checks and packages
 on:
   push:
-    paths: ['desktop/**', '.github/workflows/desktop.yml', 'Config/Cloud.example.json', 'scripts/api-fixture-server.py', 'scripts/test-api-fixture-startup.py']
+    paths: ['desktop/**', '.github/workflows/desktop.yml', 'Config/Cloud.example.json']
   pull_request:
-    paths: ['desktop/**', '.github/workflows/desktop.yml', 'scripts/api-fixture-server.py', 'scripts/test-api-fixture-startup.py']
+    paths: ['desktop/**', '.github/workflows/desktop.yml']
   workflow_dispatch:
     inputs:
       packages:
-        description: Build unsigned desktop installation packages after tests
+        description: Build unsigned desktop installation packages after the checks
         type: boolean
         default: false
 permissions:
@@ -24,9 +24,6 @@ jobs:
         working-directory: desktop
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.13'
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
@@ -34,18 +31,7 @@ jobs:
           cache-dependency-path: desktop/package-lock.json
       - run: npm ci
       - run: npm run typecheck
-      - name: Verify local fixture startup does not depend on DNS
-        run: python ../scripts/test-api-fixture-startup.py
-      - run: npm test
-      - if: runner.os == 'macOS'
-        run: npm run test:interop
-      - run: npm run test:ui
-      - uses: actions/upload-artifact@v4
-        if: failure()
-        with:
-          name: desktop-test-diagnostics-${{ matrix.os }}
-          path: desktop/test-results/
-          retention-days: 7
+      - run: npm run build
   packages:
     if: github.event_name == 'workflow_dispatch' && inputs.packages && github.ref == 'refs/heads/main'
     needs: checks

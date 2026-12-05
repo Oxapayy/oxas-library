@@ -1,5 +1,6 @@
 import { build } from 'esbuild';
 import { mkdir, readFile, writeFile, copyFile, rm } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
@@ -37,7 +38,7 @@ await build({
 await copyFile('src/index.html', 'dist/index.html');
 await copyFile('../desktop/src/app.css', 'dist/app.css');
 await copyFile('src/web.css', 'dist/web.css');
-await copyFile('../website/assets/icon.png', 'dist/icon.png');
+await copyFile('../Resources/Assets.xcassets/AppIcon.appiconset/Icon.png', 'dist/icon.png');
 await writeFile('dist/THIRD-PARTY-NOTICES.txt', await readFile('../desktop/assets/THIRD-PARTY-NOTICES.txt'));
 const nobleLicense = await readFile('node_modules/@noble/hashes/LICENSE', 'utf8');
 await writeFile('dist/THIRD-PARTY-NOTICES.txt', (await readFile('dist/THIRD-PARTY-NOTICES.txt', 'utf8')) + '\n\n@noble/hashes 2.4.0\n\n' + nobleLicense);
@@ -51,12 +52,14 @@ for (const file of ['main.js', 'app.css', 'web.css']) {
   html = html.replace('/web/' + file, '/web/' + hashed);
 }
 await writeFile('dist/index.html', html);
-// Admin dashboard: its own small bundle, served with no-store, so no hashed names.
+// Admin dashboard (private, not in the public repository): its own small bundle, built only when present.
 await rm('dist/admin', { recursive: true, force: true });
-await mkdir('dist/admin', { recursive: true });
-await build({
-  entryPoints: ['src/admin/admin.ts'], bundle: true, platform: 'browser', format: 'esm',
-  outfile: 'dist/admin/admin.js', target: ['safari17', 'chrome120', 'firefox120'], minify: true,
-});
-for (const file of ['index.html', 'admin.css']) await copyFile('src/admin/' + file, 'dist/admin/' + file);
+if (existsSync('src/admin/admin.ts')) {
+  await mkdir('dist/admin', { recursive: true });
+  await build({
+    entryPoints: ['src/admin/admin.ts'], bundle: true, platform: 'browser', format: 'esm',
+    outfile: 'dist/admin/admin.js', target: ['safari17', 'chrome120', 'firefox120'], minify: true,
+  });
+  for (const file of ['index.html', 'admin.css']) await copyFile('src/admin/' + file, 'dist/admin/' + file);
+}
 console.log('Built browser client without offline media or private gateway source.');

@@ -43,29 +43,16 @@ Password changes and recovery preserve sources, watchlist and history. Updating 
 
 See [library responsiveness and regression coverage](docs/PERFORMANCE.md) for the performance changes and stress fixtures.
 
-## Build and test
+## Build
 
-Requirements: macOS, Xcode with iOS SDK, XcodeGen, Python 3 for local fixtures. Supabase Swift SDK is pinned in `project.yml`.
+Requirements: macOS, Xcode with iOS SDK and XcodeGen. Supabase Swift SDK is pinned in `project.yml`.
 
 ```sh
 xcodegen generate
 ./scripts/build-ipa.sh
 ```
 
-This generates `build/Oxas-Library-unsigned.ipa`. Device signing is disabled. For simulator tests, use ad-hoc signing:
-
-```sh
-python3 scripts/fixture-server.py
-# separate terminal
-python3 scripts/api-fixture-server.py
-# separate terminal
-OXA_PROVIDER_FIXTURES=1 swift test
-xcodebuild -project OxasLibrary.xcodeproj -scheme OxasLibrary \
-  -destination 'platform=iOS Simulator,name=iPhone 17 Pro Max' \
-  CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- test
-```
-
-Fixture credentials are local examples. The generated 24-second video in `scripts/fixtures` is not bundled in the app. Swift core tests run without provider fixtures unless `OXA_PROVIDER_FIXTURES=1` is explicitly set. Production builds have no local provider-fetch exception.
+This generates `build/Oxas-Library-unsigned.ipa`. Device signing is disabled. The automated test suites are maintained outside this public repository; `swift build` checks the shared core.
 
 This repository contains the client application, not the hosted backend implementation, database migrations or email-service configuration. Account services are optional. A source build works in guest mode by default. Copy `Config/Cloud.example.json` to `Config/Cloud.local.json` and supply an HTTPS project URL and public publishable/anonymous client key for your compatible account deployment. For iOS, also copy this private file to `Resources/Cloud.local.json` before generating the Xcode project. Both local files are ignored by Git. The desktop build also accepts `OXA_CLOUD_URL` and `OXA_CLOUD_PUBLIC_KEY` environment variables. Never use service-role, SMTP or administrator keys. Hosted release binaries necessarily contain their public connection values; these are not secret credentials.
 
@@ -77,18 +64,14 @@ Use Node.js 24 and npm. The account backend is optional and excluded from this r
 cd desktop
 npm ci
 npm run typecheck
-npm test
-npm run test:ui
 npm start
 ```
 
-Build macOS packages on macOS with `npm run pack:mac`; build the combined x64/ARM64 Windows installer on Windows with `npm run pack:win`. The desktop GitHub Actions workflow tests macOS Apple Silicon/Intel and Windows x64/ARM64. Its manual package job uses privately stored public client connection values for official hosted builds. No backend implementation or administrator credentials are packaged.
+Build macOS packages on macOS with `npm run pack:mac`; build the combined x64/ARM64 Windows installer on Windows with `npm run pack:win`. The desktop GitHub Actions workflow type-checks and builds on macOS Apple Silicon/Intel and Windows x64/ARM64. Its manual package job uses privately stored public client connection values for official hosted builds. No backend implementation or administrator credentials are packaged.
 
 macOS packages target version 14 and later. Windows packages target Windows 10/11 on x64 and ARM64. Releases have no publisher signing certificate or Apple notarization. macOS uses technical ad-hoc signing. Platform installation warnings are expected. Compatible codecs and source access still depend on the server; no universal provider or format claim is made.
 
 The browser client is in `web/`, without offline downloads. See [web build, gateway contract and browser limits](docs/WEB.md). Its hosted gateway remains private; compiling the public client does not provision that service.
-
-The website is plain HTML/CSS/JavaScript in `website/`; `netlify.toml` publishes that folder. It uses real iPhone screenshots supplied by the project owner, an interactive screenshot selector and full-size viewer, keyboard-accessible platform tabs, requested translucent glass materials and reduced-motion/transparency fallbacks.
 
 ## License and attribution
 
@@ -102,7 +85,3 @@ Donations are optional. All app features remain free. Use the matching network.
 
 - Bitcoin (BTC): `3KZ8qzJpBZSj9BazUMqUcG761UpVivQKGV`
 - Litecoin (LTC): `MTToUVnMpepWixDhUPBBG1SgdmxjifArwF`
-
-## Website assets
-
-After editing `website/app.js` or `website/styles.css`, run `python3 scripts/prepare-website.py`. Netlify runs this automatically when building. The generated filenames include a content hash so cached files cannot hide updated download links.

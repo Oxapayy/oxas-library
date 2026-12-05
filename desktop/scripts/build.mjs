@@ -77,7 +77,9 @@ for (const [directory, record] of Object.entries(lock.packages)) {
 await (
   await import("node:fs/promises")
 ).writeFile("assets/THIRD-PARTY-NOTICES.txt", notices);
-for (const file of (await readdir("tests")).filter((x) =>
+// The tests are kept off the public repository; build them only when the folder is present.
+const testFiles = await readdir("tests").catch(() => []);
+for (const file of testFiles.filter((x) =>
   x.endsWith(".test.ts"),
 ))
   await build({
