@@ -60,6 +60,9 @@ struct SettingsView: View {
                 }
             } header: { Text("Optional artwork") } footer: { VStack(alignment: .leading, spacing: 10) { Image("TMDBLogo").resizable().scaledToFit().frame(width: 77, height: 10).accessibilityLabel("The Movie Database"); Text("This product uses the TMDB API but is not endorsed or certified by TMDB.") } }
             Section {
+                NavigationLink { SupportView().environment(store) } label: { Label("Support", systemImage: "questionmark.bubble") }.disabled(store.preview).accessibilityIdentifier("support-settings")
+            } footer: { Text("Open a ticket or read replies to your open tickets. Needs an Oxa account.") }
+            Section {
                 Toggle("Reminders", isOn: Binding(get: { remindersOn }, set: { on in
                     Task {
                         if on { remindersDenied = !(await Reminders.turnOn()) } else { await Reminders.turnOff() }
