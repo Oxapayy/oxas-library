@@ -66,6 +66,9 @@ config = {
     'cleanUrls': False,
     'trailingSlash': False,
     'functions': {'api/oxa.mjs': {'maxDuration': 60}},
+    # Run the gateway next to its users and the providers it calls (Europe), not
+    # in the default US region: every request otherwise crosses the Atlantic twice.
+    'regions': ['fra1'],
     'rewrites': [
         {'source': '/web/api/:op', 'destination': '/api/oxa?op=:op'},
         {'source': '/web', 'destination': '/web/index.html'},

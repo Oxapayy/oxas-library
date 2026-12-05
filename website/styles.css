@@ -88,6 +88,7 @@ a:focus-visible, button:focus-visible, summary:focus-visible, [tabindex]:focus-v
 .hero-actions { margin-top: 32px; display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 12px 16px; }
 .hero-fine { margin-top: 16px; font-size: 14px; color: var(--secondary); }
 .hero-shot { margin: 56px auto 0; max-width: 1080px; border-radius: var(--radius-media); overflow: hidden; background: var(--bg); box-shadow: 0 0 0 1px var(--line); }
+picture { display: contents; }
 .hero-shot img { width: 100%; }
 
 /* Sections share one rhythm: a centered heading, then the content. */
