@@ -1,5 +1,5 @@
 import { build } from 'esbuild';
-import { mkdir, readFile, writeFile, copyFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile, copyFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
@@ -24,10 +24,12 @@ export const modelAlias = {
     });
   }
 };
+await rm('dist/chunks', { recursive: true, force: true });
 await mkdir('dist', { recursive: true });
 await build({
-  entryPoints: ['src/main.ts'], bundle: true, platform: 'browser', format: 'iife',
-  outfile: 'dist/main.js', target: ['safari17', 'chrome120', 'firefox120'], minify: true,
+  // Split so the stream players (most of the code) load only when something plays.
+  entryPoints: ['src/main.ts'], bundle: true, platform: 'browser', format: 'esm', splitting: true,
+  outdir: 'dist', chunkNames: 'chunks/[name]-[hash]', target: ['safari17', 'chrome120', 'firefox120'], minify: true,
   plugins: [modelAlias],
   nodePaths: [path.join(root, 'node_modules')],
   define: { __OXA_CLOUD_URL__: JSON.stringify(url), __OXA_CLOUD_PUBLIC_KEY__: JSON.stringify(key), __OXA_VERSION__: JSON.stringify(appVersion) },
