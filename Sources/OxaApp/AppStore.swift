@@ -1,6 +1,7 @@
 import SwiftUI
 import Observation
 import AVFoundation
+import CryptoKit
 
 @MainActor @Observable final class AppStore {
     var state = LibraryState()
@@ -76,7 +77,9 @@ import AVFoundation
     private func checkNewEpisodes(_ source: MediaSource, context: UUID) async {
         let watched = catalog.filter { $0.sourceID == source.id && $0.kind == .episode && (state.progress[$0.id]?.seconds ?? 0) > 0 }
         let seriesIDs = Set(watched.compactMap(\.seriesID))
-        for series in Array(catalog.filter { $0.sourceID == source.id && $0.kind == .series && seriesIDs.contains($0.providerID) }.prefix(100)) {
+        // Episodes synced from another device name their series only by a hash, so
+        // match that too; loading the series then turns them back into real episodes.
+        for series in Array(catalog.filter { $0.sourceID == source.id && $0.kind == .series && (seriesIDs.contains($0.providerID) || seriesIDs.contains(Self.syncedID($0.providerID))) }.prefix(100)) {
             do {
                 var episodes: [Media]
                 let api = try api(source.id)
@@ -408,11 +411,32 @@ import AVFoundation
         guard item.websiteItem != nil else { downloads.enqueue(item); return }
         Task { do { try await requestSources(item, download: true) } catch { self.error = safeMessage(error) } }
     }
+    /// The opaque form a synced record uses for provider identifiers.
+    nonisolated static func syncedID(_ value: String) -> String { SHA256.hash(data: Data(value.utf8)).map { String(format: "%02x", $0) }.joined() }
+    /// A title synced from another device is a placeholder until its source lists it
+    /// again. Finds the real title, loading its series' episodes when it is one.
+    private func resolveSynced(_ item: Media) async -> Media? {
+        func match() -> Media? { catalog.first { $0.sourceID == item.sourceID && $0.kind == item.kind && !$0.id.hasPrefix("cloud:") && $0.cloudKey == item.cloudKey } }
+        if let found = match() { return found }
+        guard item.kind == .episode, let hashed = item.seriesID,
+              let series = catalog.first(where: { $0.kind == .series && $0.sourceID == item.sourceID && Self.syncedID($0.providerID) == hashed }) else { return nil }
+        await loadEpisodes(series)
+        if match() == nil, let season = item.season, let current = media(series.id), current.websiteItem != nil { await loadWebsiteSeason(current, number: season) }
+        return match()
+    }
     func play(_ item: Media) async {
         let context = libraryEpoch
         guard !preview else { error = "Preview titles illustrate the layout. Add your own source to play your films."; return }
         guard !preparingPlayback else { return }
         preparingPlayback = true; defer { preparingPlayback = false }
+        var item = item
+        if item.id.hasPrefix("cloud:") {
+            guard let actual = await resolveSynced(item), context == libraryEpoch else {
+                if context == libraryEpoch { error = "This title was synced from another device. Refresh its source in Settings, or open the series once, to play it here." }
+                return
+            }
+            item = actual
+        }
         do {
             let url: URL
             var prepared = item
@@ -453,6 +477,33 @@ import AVFoundation
         guard item.kind == .episode, let seriesID = item.seriesID else { return nil }
         let episodes = state.episodes(sourceID: item.sourceID, seriesID: seriesID)
         guard let index = episodes.firstIndex(where: { $0.id == item.id }), index + 1 < episodes.count else { return nil }; return episodes[index + 1]
+    }
+    /// Forgets the resume position and watched mark for one title, here and on the
+    /// account's other devices. An episode takes the rest of its series with it, so
+    /// the series leaves Continue Watching instead of falling back to an older episode.
+    func removeFromHistory(_ item: Media) {
+        let series = item.kind == .series ? item.providerID : item.kind == .episode ? item.seriesID : nil
+        let ids = state.progress.keys.filter { id in
+            guard id != item.id else { return true }
+            guard let series, let other = media(id) else { return false }
+            return other.kind == .episode && other.sourceID == item.sourceID && other.seriesID == series
+        }
+        if let series { state.followedSeries?["\(item.sourceID):\(series)"] = nil }
+        forget(Set(ids))
+    }
+    /// Forgets every resume position and watched mark, here and on the account's other devices.
+    /// The library, watchlist and downloads stay.
+    func clearWatchHistory() {
+        state.followedSeries = [:]; state.newEpisodeIDs = []
+        forget(Set(state.progress.keys))
+    }
+    private func forget(_ ids: Set<String>) {
+        let items = ids.compactMap { media($0) }
+        for id in ids { state.progress.removeValue(forKey: id) }
+        // Synced placeholders only carry progress; keep the ones still on the watchlist.
+        state.media.removeAll { $0.id.hasPrefix("cloud:") && ids.contains($0.id) && !state.favorites.contains($0.id) }
+        save()
+        account?.progressRemoved(items)
     }
     func toggleFavorite(_ item: Media) { if state.favorites.contains(item.id) { state.favorites.remove(item.id) } else { state.favorites.insert(item.id) }; save(); account?.watchlistChanged(item, present: state.favorites.contains(item.id)) }
     func guide(_ item: Media) -> [TVProgram] {

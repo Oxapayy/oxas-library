@@ -232,9 +232,7 @@ export class BrowserCloud {
     );
   }
   async fetchSettings(userID = this.identity?.id) {
-    const { data, error } = await (
-      await this.api()
-    )
+    const { data, error } = await (await this.api())
       .from("vault_settings")
       .select("user_id,generation,salt,wrapped_key,iterations")
       .eq("user_id", userID)
@@ -359,9 +357,7 @@ export class BrowserCloud {
         return;
       }
     }
-    const { data, error } = await (
-      await this.api()
-    )
+    const { data, error } = await (await this.api())
       .from("vault_settings")
       .update(replacement)
       .eq("user_id", this.identity.id)
@@ -391,9 +387,7 @@ export class BrowserCloud {
         throw Error("The account changed. Sign in again.");
       if (!settings) {
         const fresh = await createVault(user.id, uuid());
-        const { error } = await (
-          await this.api()
-        )
+        const { error } = await (await this.api())
           .from("vault_settings")
           .insert(fresh.settings);
         if (epoch !== this.epoch)
@@ -636,6 +630,11 @@ export class BrowserCloud {
       media: cloudMedia(m),
       progress: this.disk.state.progress[m.id],
     });
+  }
+  // Tells the account's other devices that these titles have no progress.
+  progressRemoved(items: Media[]) {
+    for (const m of items)
+      this.queue("progress", cloudKey(m), { media: cloudMedia(m) }, true);
   }
   watchlist(m: Media, present: boolean) {
     this.queue("watchlist", cloudKey(m), { media: cloudMedia(m) }, !present);
