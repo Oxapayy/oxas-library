@@ -42,6 +42,13 @@ import { urlCheck, local } from "./network";
 import { metadataSearch } from "./metadata";
 import { Updates } from "./updates";
 import { ArtworkCache } from "./artwork-cache";
+import {
+  episodeRef,
+  lookupMarkers,
+  mergeMarkers,
+  rankChoices,
+  MAX_SERVER_ATTEMPTS,
+} from "./markers";
 protocol.registerSchemesAsPrivileged([
   {
     scheme: "oxa",
@@ -452,7 +459,69 @@ async function detail(id: string) {
     seasons: m.websiteItem?.seasons || [],
   };
 }
-async function playback(id: string, choiceID?: string, transferID?: string) {
+// Intro and credits times from public databases, fetched from this device.
+// Tests run offline against owned fixtures only.
+async function markerJSON(url: string) {
+  try {
+    const r = await fetch(url, {
+      headers: { Accept: "application/json" },
+      credentials: "omit",
+      signal: AbortSignal.timeout(6000),
+    });
+    return r.ok ? await r.json() : null;
+  } catch {
+    return null;
+  }
+}
+function episodeMarkers(m: Media) {
+  if (testMode || !m.websiteItem || m.kind !== "episode") return null;
+  const series = disk.state.media.find(
+    (x) =>
+      x.sourceID === m.sourceID &&
+      x.providerID === m.seriesID &&
+      x.kind === "series",
+  );
+  return lookupMarkers(episodeRef(m, series), markerJSON);
+}
+// The lookup runs while the server resolves; playback waits for it at most
+// until this deadline and then starts without its times.
+const MARKER_WAIT = 4000;
+async function settle<T>(pending: Promise<T> | null, deadline: number) {
+  if (!pending) return null;
+  let timer: any;
+  return Promise.race([
+    pending,
+    new Promise<null>(
+      (r) => (timer = setTimeout(() => r(null), deadline - Date.now())),
+    ),
+  ]).finally(() => clearTimeout(timer));
+}
+const serverLabel = (c: any) =>
+  c && { name: c.name, languages: c.languages, quality: c.quality };
+// Registers a server choice for one episode and returns its token.
+function offerChoice(m: Media, media: Media, choice: any) {
+  const token = uuid();
+  sourceChoices.set(token, { mediaID: m.id, media, choice });
+  return token;
+}
+// from: the playback this one replaces; a newer one (or closing the player)
+// while this resolves makes it give way.
+type PlayOptions = {
+  alternatives?: any[];
+  resume?: number;
+  auto?: boolean;
+  from?: any;
+};
+const SUPERSEDED = Symbol("superseded");
+// What "next" and "alternate" answer when the player moved on (another
+// server, another episode, or closed) while they resolved.
+const superseded = { superseded: true };
+async function playback(
+  id: string,
+  choiceID?: string,
+  transferID?: string,
+  options: PlayOptions = {},
+) {
   const m = item(id);
   const t = transferID
     ? disk.state.transfers.find(
@@ -484,12 +553,14 @@ async function playback(id: string, choiceID?: string, transferID?: string) {
     restoreSynced(disk.state, m);
     disk.save();
     changed();
-    return playback(wireID(actual.id), choiceID);
+    return playback(wireID(actual.id), choiceID, undefined, options);
   }
   const provider = api(m),
     guard = scopeGuard(m.sourceID);
   let prepared = m,
-    choice: any;
+    choice: any,
+    lookup: Promise<any> | null = null;
+  const deadline = Date.now() + MARKER_WAIT;
   if (m.websiteItem) {
     if (choiceID) {
       const candidate = sourceChoices.get(choiceID);
@@ -497,6 +568,7 @@ async function playback(id: string, choiceID?: string, transferID?: string) {
         throw Error("Source selection expired. Choose the server again.");
       choice = candidate.choice;
       prepared = candidate.media;
+      lookup = episodeMarkers(m);
     } else {
       const all = await provider.sources(m);
       guard();
@@ -530,7 +602,19 @@ async function playback(id: string, choiceID?: string, transferID?: string) {
     disk.state.preferences.subtitleLanguage,
   );
   guard();
-  active = { media: play.media, choice: play.choice };
+  // Skip times belong to this playback, not to the saved library entry.
+  const { markers: own, ...media } = play.media;
+  play.media = media;
+  const markers = mergeMarkers(own, await settle(lookup, deadline));
+  guard();
+  if (options.from !== undefined && active !== options.from) throw SUPERSEDED;
+  active = {
+    media: play.media,
+    choice: play.choice,
+    episodeID: m.id,
+    sourcesMedia: prepared,
+    alternatives: options.alternatives || [],
+  };
   merge([play.media]);
   transport.closePlayback();
   let caption;
@@ -559,10 +643,48 @@ async function playback(id: string, choiceID?: string, transferID?: string) {
       play.format ||
       (new URL(play.url).pathname.endsWith(".m3u8") ? "hls" : undefined),
     caption,
-    resume: disk.state.progress[m.id]?.completed
-      ? 0
-      : disk.state.progress[m.id]?.seconds || 0,
+    resume:
+      options.resume != null
+        ? options.resume
+        : disk.state.progress[m.id]?.completed
+          ? 0
+          : disk.state.progress[m.id]?.seconds || 0,
+    markers: markers || undefined,
+    server: serverLabel(play.choice),
+    auto: options.auto || undefined,
+    alternatives: options.auto ? options.alternatives?.length || 0 : undefined,
   };
+}
+// Plays the first server in order that resolves, at most MAX_SERVER_ATTEMPTS.
+// The untried rest stay available to "alternate" if the video then fails.
+// Returns undefined when none resolved, null when playback moved on meanwhile.
+async function firstPlayable(
+  m: Media,
+  media: Media,
+  ranked: any[],
+  resume?: number,
+) {
+  const previous = active,
+    guard = scopeGuard(m.sourceID);
+  for (let i = 0; i < ranked.length && i < MAX_SERVER_ATTEMPTS; i++) {
+    if (active !== previous) return null;
+    try {
+      return await playback(
+        wireID(m.id),
+        offerChoice(m, media, ranked[i]),
+        undefined,
+        {
+          alternatives: ranked.slice(i + 1),
+          resume,
+          auto: true,
+          from: previous,
+        },
+      );
+    } catch {
+      guard();
+    }
+  }
+  return active !== previous ? null : undefined;
 }
 const actions = new Set([
   "state",
@@ -577,6 +699,7 @@ const actions = new Set([
   "search",
   "play",
   "next",
+  "alternate",
   "progress",
   "favorite",
   "download",
@@ -818,6 +941,8 @@ async function execute(action: string, args: any = {}) {
       return playback(args.id, args.choiceID, args.transferID);
     case "next": {
       if (!active) return null;
+      // The player asks with auto: true at the credits; that follows Autoplay.
+      if (args.auto === true && !disk.state.preferences.autoplay) return null;
       const previous = active,
         guard = scopeGuard();
       let m = nextEpisode(disk.state.media, active.media);
@@ -835,7 +960,7 @@ async function execute(action: string, args: any = {}) {
           if (number != null) {
             const rows = await api(parent).episodes(parent, number);
             guard();
-            if (active !== previous) return null;
+            if (active !== previous) return superseded;
             merge(rows);
           }
           m = nextEpisode(disk.state.media, active.media);
@@ -844,26 +969,41 @@ async function execute(action: string, args: any = {}) {
       if (!m) return null;
       const prior = active.choice;
       if (m.websiteItem && prior) {
-        const choices = await api(m).sources(m);
+        const all = await api(m).sources(m);
         guard();
-        if (active !== previous) return null;
-        const choice = choices.sources.find(
-          (c) =>
-            c.name === prior.name &&
-            c.quality === prior.quality &&
-            JSON.stringify(c.languages) === JSON.stringify(prior.languages),
+        if (active !== previous) return superseded;
+        merge([all.media]);
+        // The same server first (servers differ in language), then the
+        // closest ones; the server list when none of them resolves.
+        const played = await firstPlayable(
+          m,
+          all.media,
+          rankChoices(all.sources, prior),
         );
-        if (choice) {
-          const id = uuid();
-          sourceChoices.set(id, {
-            mediaID: m.id,
-            media: choices.media,
-            choice,
-          });
-          return playback(wireID(m.id), id);
-        }
+        if (played !== undefined) return played || superseded;
       }
-      return playback(wireID(m.id));
+      try {
+        return await playback(wireID(m.id), undefined, undefined, {
+          from: previous,
+        });
+      } catch (error) {
+        if (error === SUPERSEDED) return superseded;
+        throw error;
+      }
+    }
+    case "alternate": {
+      const previous = active;
+      if (!previous?.alternatives?.length) return null;
+      const seconds = Number(args.seconds),
+        rest = previous.alternatives;
+      previous.alternatives = [];
+      const played = await firstPlayable(
+        item(wireID(previous.episodeID)),
+        previous.sourcesMedia,
+        rest,
+        Number.isFinite(seconds) && seconds >= 0 ? seconds : undefined,
+      );
+      return played === null ? superseded : played || null;
     }
     case "progress": {
       const m = item(args.id),

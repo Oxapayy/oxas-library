@@ -18,12 +18,62 @@ import {
   cleanHeaders,
   ResponseLimitError,
 } from "./network";
+import { mergeMarkers, type Markers } from "./markers";
 export const MAX_CATALOG_ITEMS = 100000;
 const MAX_GUIDE_ROWS = 200000;
 // HTTP validators from the last playlist and guide downloads, kept for this
 // app session. A 304 reply reuses the titles already in the library.
 const validators = new Map<string, { etag?: string; modified?: string }>();
 const lastGuide = new Map<string, string>();
+// Intro and credits times from a source's own data, in seconds. Servers send
+// milliseconds (Plex) or 100 ns ticks (Jellyfin, Emby).
+const markerTime = (value: any, scale = 1) => {
+  const n = typeof value === "string" && value.trim() ? Number(value) : value;
+  return typeof n === "number" && Number.isFinite(n) && n >= 0
+    ? n / scale
+    : undefined;
+};
+const TICKS = 1e7;
+export function plexMarkers(metadata: any): Markers | null {
+  const rows = Array.isArray(metadata?.Marker) ? metadata.Marker : [];
+  const intro = rows.find((x: any) => x?.type === "intro");
+  const credits = rows
+    .filter((x: any) => x?.type === "credits")
+    .map((x: any) => markerTime(x.startTimeOffset, 1000))
+    .filter((x: any) => x != null)
+    .sort((a: number, b: number) => a - b)[0];
+  return mergeMarkers({
+    introStart: markerTime(intro?.startTimeOffset, 1000),
+    introEnd: markerTime(intro?.endTimeOffset, 1000),
+    creditsStart: credits,
+    source: "Plex",
+  });
+}
+export function jellyfinMarkers(body: any): Markers | null {
+  const rows = Array.isArray(body?.Items) ? body.Items : [];
+  const intro = rows.find((x: any) => x?.Type === "Intro"),
+    outro = rows.find((x: any) => x?.Type === "Outro");
+  return mergeMarkers({
+    introStart: markerTime(intro?.StartTicks, TICKS),
+    introEnd: markerTime(intro?.EndTicks, TICKS),
+    creditsStart: markerTime(outro?.StartTicks, TICKS),
+    source: "Jellyfin",
+  });
+}
+export function embyMarkers(item: any): Markers | null {
+  const chapters = Array.isArray(item?.Chapters) ? item.Chapters : [];
+  const at = (type: string) =>
+    markerTime(
+      chapters.find((x: any) => x?.MarkerType === type)?.StartPositionTicks,
+      TICKS,
+    );
+  return mergeMarkers({
+    introStart: at("IntroStart"),
+    introEnd: at("IntroEnd"),
+    creditsStart: at("CreditsStart"),
+    source: "Emby",
+  });
+}
 const checkCatalogSize = (count: number, max = MAX_CATALOG_ITEMS) => {
   if (count > max)
     throw new ResponseLimitError(
@@ -169,6 +219,18 @@ export class Provider {
     u.pathname += p.replace(/^\//, "");
     for (const [k, v] of Object.entries(q)) u.searchParams.set(k, String(v));
     return u.href;
+  }
+  // Optional extras such as skip markers: a slow or older server must not
+  // hold up or fail playback.
+  async optional(p: string, q: any = {}) {
+    try {
+      return await json(
+        this.url(p, q),
+        this.opts({ signal: AbortSignal.timeout(5000) }),
+      );
+    } catch {
+      return null;
+    }
   }
   async j(p: string, q: any = {}, body?: any) {
     return json(
@@ -775,6 +837,7 @@ export class Provider {
           name: x.name || `Season ${x.season}`,
           type: x.type || "video",
           number: ordinal(x.season),
+          count: ordinal(x.count),
         }));
       return {
         media: d,
@@ -901,7 +964,8 @@ export class Provider {
     let result = { ...m },
       stream = m.stream,
       headers = { ...this.headers },
-      format = m.streamFormat;
+      format = m.streamFormat,
+      markers: Markers | null = null;
     if (m.websiteItem) {
       const c = await this.discover();
       if (!choice) {
@@ -941,6 +1005,13 @@ export class Provider {
       headers = cleanHeaders({ ...choice.headers, ...output.headers });
       format = output.format;
       result.creditsStart = output.creditsStart;
+      // introStart/introEnd are this app's extension of the resolve output.
+      markers = mergeMarkers({
+        introStart: markerTime(output.introStart),
+        introEnd: markerTime(output.introEnd),
+        creditsStart: markerTime(output.creditsStart),
+        source: "Source",
+      });
       const aliases = language === "de" ? ["de", "deu", "ger"] : ["en", "eng"];
       const caption = (output.subtitles || []).find((x: any) =>
         aliases.includes(x.language),
@@ -948,6 +1019,19 @@ export class Provider {
       if (caption && language !== "off")
         result.subtitleURL = new URL(caption.url, stream).href;
     } else if (["Jellyfin", "Emby"].includes(this.source.kind)) {
+      // Jellyfin 10.10+ has media segments; Emby marks chapters.
+      const segments =
+        this.source.kind === "Jellyfin"
+          ? this.optional(`MediaSegments/${m.providerID}`).then(jellyfinMarkers)
+          : this.credentials.userID
+            ? this.optional(
+                `Users/${this.credentials.userID}/Items/${m.providerID}`,
+                { Fields: "Chapters" },
+              ).then(embyMarkers)
+            : this.optional("Items", {
+                Ids: m.providerID,
+                Fields: "Chapters",
+              }).then((x) => embyMarkers(x?.Items?.[0]));
       const d = await this.j(
         `Items/${m.providerID}/PlaybackInfo`,
         { UserId: this.credentials.userID },
@@ -1019,10 +1103,14 @@ export class Provider {
           `Videos/${m.providerID}/${v.Id}/Subtitles/${sub.Index}/0/Stream.vtt`,
           { api_key: this.credentials.token },
         );
+      markers = await segments.catch(() => null);
     } else if (this.source.kind === "Plex") {
-      const d = await this.j(`library/metadata/${m.providerID}`),
+      const d = await this.j(`library/metadata/${m.providerID}`, {
+          includeMarkers: 1,
+        }),
         v = d.MediaContainer?.Metadata?.[0]?.Media?.[0],
         part = v?.Part?.[0];
+      markers = plexMarkers(d.MediaContainer?.Metadata?.[0]);
       if (["mp4", "mov", "m4v", "webm"].includes(v?.container) && part?.key)
         stream = this.url(part.key, { "X-Plex-Token": this.credentials.token });
       else {
@@ -1077,6 +1165,8 @@ export class Provider {
           else if (/mp2t/i.test(mime)) format = "mpegts";
         } catch {}
     }
+    // Times for this file only; the client merges them with looked-up ones.
+    result.markers = markers || undefined;
     return {
       media: result,
       url: stream,

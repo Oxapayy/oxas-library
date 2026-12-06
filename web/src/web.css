@@ -237,6 +237,10 @@ body.web-app {
     bottom: calc(220px + env(safe-area-inset-bottom));
     max-width: calc(100vw - 24px);
   }
+  .web-app #skip-intro {
+    right: 12px;
+    bottom: calc(220px + env(safe-area-inset-bottom));
+  }
 }
 
 @media (max-height: 500px) and (orientation: landscape) {
@@ -255,7 +259,8 @@ body.web-app {
   .web-app .player-buttons > * {
     flex-shrink: 0;
   }
-  .web-app #up-next {
+  .web-app #up-next,
+  .web-app #skip-intro {
     bottom: 125px;
   }
 }

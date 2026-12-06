@@ -54,6 +54,10 @@ struct Media: Codable, Identifiable, Hashable {
     var downloadPreference: WebsiteStream?
     var cloudIdentity: String?
     var creditsStart: Double?
+    var introStart: Double?
+    var introEnd: Double?
+    /// Length of the release `creditsStart` was measured on, when it came from a public database.
+    var markersLength: Double?
     var subtitleDelay: Double = 0
     var displayTitle: String { kind == .episode ? (seriesTitle ?? title) : title }
     var episodeLabel: String { if let season, let episode { return "S\(season) · E\(episode)" }; return kind == .channel ? "Live TV" : kind.rawValue.capitalized }
@@ -121,6 +125,9 @@ struct Playback: Identifiable {
     var selectedSource: WebsiteStream?
     var media: Media
     var url: URL
+    /// Servers not tried yet for this episode, best first, when autoplay picked the server.
+    var alternatives: [WebsiteStream] = []
+    var autoStarted = false
 }
 enum OxaError: LocalizedError {
     case message(String)

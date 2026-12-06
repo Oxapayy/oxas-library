@@ -9,6 +9,7 @@ import {
   seedSignature,
   watchAgain,
 } from "./shelves";
+import { applyMarkers, inIntro, mergeMarkers, upNextAt } from "./markers";
 // The stream players are large; they load on first use (and are fetched ahead
 // while a title page is open), so the library opens without them.
 let hlsModule: Promise<typeof import("hls.js").default> | undefined,
@@ -130,6 +131,10 @@ let toastTimer: any,
   seekPending = 0,
   countdown: any = null,
   countdownCanceled = false,
+  nextPending = false,
+  alternatingFrom: any = null,
+  leaving: any = null,
+  introUsed = false,
   idleTimer: any,
   progressTimer: any,
   lastAccount = "";
@@ -1107,7 +1112,17 @@ async function start(args: any, operation = "play") {
   $("#sheet").close();
   await showPlayer(result);
 }
+// Leaving at the credits finishes the episode; the completion window in
+// "progress" only covers the last seconds. Every report until the next
+// episode replaces it says so, or a later one would undo it.
+function atCredits() {
+  return (
+    Number.isFinite(video.duration) &&
+    video.currentTime >= upNextAt(video.duration, markers().creditsStart)
+  );
+}
 async function saveProgress(ended = false) {
+  if (playback === leaving && atCredits()) ended = true;
   if (playback && Number.isFinite(video.currentTime))
     try {
       await cmd("progress", {
@@ -1147,7 +1162,9 @@ async function showPlayer(result: any) {
   playback = result;
   seekPending = result.resume || 0;
   countdownCanceled = false;
+  introUsed = false;
   $("#up-next").hidden = true;
+  $("#skip-intro").hidden = true;
   $("#playback-error").hidden = true;
   $("#player").hidden = false;
   document.body.classList.add("player-open");
@@ -1204,7 +1221,45 @@ async function showPlayer(result: any) {
   progressTimer = setInterval(() => void saveProgress(), 5000);
   wake();
 }
+// Intro and credits times for the video playing now, fitted to its length.
+// Older results only carry the credits on the media.
+function markers() {
+  if (!playback || !Number.isFinite(video.duration)) return {};
+  return applyMarkers(
+    mergeMarkers(playback.markers, {
+      creditsStart: playback.media.creditsStart,
+    }),
+    video.duration,
+  );
+}
 function playError() {
+  const failed = playback;
+  // Already trying another server for this video.
+  if (failed && failed === alternatingFrom) return;
+  // The next episode was started on the best matching server; when its video
+  // fails, the next server in that order gets a turn at the same position.
+  if (failed?.auto && failed.alternatives > 0) {
+    alternatingFrom = failed;
+    const name = failed.server?.name || "This server";
+    toast(`${name} didn’t work. Trying another server…`);
+    void cmd("alternate", { seconds: seekPending || video.currentTime || 0 })
+      .then(async (r) => {
+        if (playback !== failed || r?.superseded) return;
+        if (!r?.url) return showPlaybackError();
+        toast(
+          `${name} didn’t work. Trying ${r.server?.name || "another server"}…`,
+        );
+        await showPlayer(r);
+      })
+      .catch(() => playback === failed && showPlaybackError())
+      .finally(() => {
+        if (alternatingFrom === failed) alternatingFrom = null;
+      });
+    return;
+  }
+  showPlaybackError();
+}
+function showPlaybackError() {
   $("#playback-error").hidden = false;
   if (webMode)
     $("#playback-error").innerHTML =
@@ -1256,49 +1311,76 @@ function tracks() {
     }
   }
 }
-async function next() {
-  await saveProgress();
+// One next episode at a time: the countdown, the end of the video and the
+// buttons can all ask while the next server is still resolving.
+async function next(auto = false) {
+  if (nextPending) return;
+  nextPending = true;
   clearInterval(countdown);
   countdown = null;
   $("#up-next").hidden = true;
-  const r = await cmd("next");
-  if (!r) {
-    countdownCanceled = true;
-    toast("You’ve reached the last available episode.");
-    return;
+  const from = playback,
+    credits = atCredits();
+  if (credits) leaving = playback;
+  let started = false;
+  try {
+    await saveProgress();
+    const r = await cmd("next", auto ? { auto: true } : {});
+    // Closed, replaced by another server, or answered for an older episode.
+    if (playback !== from || $("#player").hidden || r?.superseded) {
+      started = true;
+      return;
+    }
+    if (!r) {
+      countdownCanceled = true;
+      if (!auto || state.preferences.autoplay)
+        toast("You’ve reached the last available episode.");
+      return;
+    }
+    if (r.choices) {
+      // Servers often share a name and differ in language, so each shows its
+      // quality and languages.
+      sheet(
+        "Next Episode",
+        `<div class="sources-choices">${r.choices
+          .filter((c: any) => c.kind !== "website")
+          .map((c: any) => serverChoice(c, "play", { id: r.media.id }))
+          .join("")}</div>${providerAssistance(r.media?.sourceID)}`,
+      );
+    } else {
+      await showPlayer(r);
+      started = true;
+    }
+  } finally {
+    nextPending = false;
+    // Without a new episode the countdown would come back at once and ask
+    // again; at the credits that ends autoplay for this episode, like Cancel.
+    if (!started && credits && playback === from) countdownCanceled = true;
   }
-  if (r.choices) {
-    sheet(
-      "Next Episode",
-      `<div class="sources-choices">${r.choices
-        .filter((c: any) => c.kind !== "website")
-        .map((c: any) =>
-          hostPage(c)
-            ? serverChoice(c, "play", { id: r.media.id })
-            : button(c.name || "Server", "play", {
-                id: r.media.id,
-                choiceID: c.id,
-              }),
-        )
-        .join("")}</div>${providerAssistance(r.media?.sourceID)}`,
-    );
-  } else await showPlayer(r);
 }
-function upNext() {
+function upNext(applied: { creditsStart?: number }) {
   if (
     !playback ||
     playback.media.kind !== "episode" ||
     !state.preferences.autoplay ||
     countdownCanceled ||
-    countdown ||
+    nextPending ||
     !Number.isFinite(video.duration) ||
     video.duration < 20
   )
     return;
-  const threshold =
-    playback.media.creditsStart ||
-    video.duration - Math.min(30, Math.max(5, video.duration * 0.02));
-  if (video.currentTime < threshold) return;
+  const threshold = upNextAt(video.duration, applied.creditsStart);
+  if (video.currentTime < threshold) {
+    // Seeking back before the credits stops the countdown; it starts again
+    // when the credits come round.
+    if (countdown) {
+      clearInterval(countdown);
+      countdown = null;
+      $("#up-next").hidden = true;
+    }
+    return;
+  }
+  if (countdown) return;
   let n = 3;
   $("#up-next").hidden = false;
   const draw = () =>
@@ -1309,9 +1391,27 @@ function upNext() {
     if (video.paused && !video.ended) return;
     n--;
     if (n <= 0) {
-      void run(next);
+      void run(() => next(true));
     } else draw();
   }, 1000);
+}
+function skipIntro(applied: { introStart?: number; introEnd?: number }) {
+  const show = !introUsed && inIntro(video.currentTime, applied);
+  // Leaving the intro (by playing on or seeking) offers it again next time.
+  if (!inIntro(video.currentTime, applied)) introUsed = false;
+  if (show) $("#skip-intro").hidden = false;
+  else hideSkipIntro();
+}
+// Keyboard focus stays in the player controls when the button goes away.
+function hideSkipIntro() {
+  const button = $("#skip-intro");
+  if (button.hidden) return;
+  const focused = document.activeElement === button;
+  button.hidden = true;
+  if (focused) {
+    wake();
+    $("#toggle-play").focus();
+  }
 }
 function wake() {
   $("#player").classList.remove("idle");
@@ -1335,7 +1435,9 @@ video.addEventListener("timeupdate", () => {
     : "LIVE";
   if (Number.isFinite(video.duration) && !$("#seek").matches(":active"))
     $("#seek").value = String((video.currentTime / video.duration) * 1000);
-  upNext();
+  const applied = markers();
+  skipIntro(applied);
+  upNext(applied);
 });
 video.addEventListener("play", () => ($("#toggle-play").textContent = "Pause"));
 video.addEventListener("pause", () => {
@@ -1351,10 +1453,17 @@ video.addEventListener("ended", () => {
     !countdownCanceled &&
     !countdown
   )
-    void run(next);
+    void run(() => next(true));
 });
+// A pause or a blocked autoplay also rejects play(); only media failures
+// should move to another server.
 $("#toggle-play").onclick = () =>
-  video.paused ? void video.play().catch(playError) : video.pause();
+  video.paused
+    ? void video.play().catch((e) => {
+        if (e?.name !== "AbortError" && e?.name !== "NotAllowedError")
+          playError();
+      })
+    : video.pause();
 $("#rewind").onclick = () =>
   (video.currentTime = Math.max(0, video.currentTime - 10));
 $("#forward").onclick = () =>
@@ -1362,7 +1471,14 @@ $("#forward").onclick = () =>
     video.duration || Infinity,
     video.currentTime + 10,
   ));
-$("#next").onclick = () => void run(next);
+$("#next").onclick = () => void run(() => next());
+$("#skip-intro").onclick = () => {
+  const end = markers().introEnd;
+  introUsed = true;
+  hideSkipIntro();
+  if (end != null) video.currentTime = Math.min(end, video.duration);
+  wake();
+};
 $("#fullscreen").onclick = () =>
   void run(async () => {
     if (!webMode) return cmd("fullscreen");

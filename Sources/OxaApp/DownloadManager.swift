@@ -106,7 +106,7 @@ import Observation
                 let connection = try await library.discover()
                 let (detailed, choices) = try await library.sources(transfer.media, connection: connection)
                 guard let selected = choices.first(where: { $0.name == preference.name && $0.languages == preference.languages && $0.quality == preference.quality && $0.url.host == preference.url.host }) else { throw OxaError.message("The selected server is unavailable for this episode. Choose another source.") }
-                prepared = try await library.playable(detailed, connection: connection, subtitleLanguage: store.state.preferences.subtitleLanguage, selected: selected)
+                prepared = try await library.playable(detailed, connection: connection, subtitleLanguage: store.state.preferences.subtitleLanguage, selected: selected, series: store.seriesItem(for: transfer.media))
                 prepared.downloadPreference = preference
             } else if transfer.media.websiteResolved != true { prepared = try await api.preparePlayback(transfer.media, subtitleLanguage: store.state.preferences.subtitleLanguage) }
             let url = try await api.playbackURL(prepared, download: true)

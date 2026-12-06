@@ -20,10 +20,13 @@
             android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenLayout|screenSize|smallestScreenSize|uiMode"
             android:exported="true" />
 
+        <!-- singleTop: the next episode, or another server, replaces the video in the running player
+             (onNewIntent) instead of opening a second player over the library. -->
         <activity
             android:name=".PlayerActivity"
             android:configChanges="density|fontScale|keyboard|keyboardHidden|layoutDirection|locale|navigation|orientation|screenLayout|screenSize|smallestScreenSize|uiMode"
             android:exported="false"
+            android:launchMode="singleTop"
             android:theme="@style/Theme.Oxa.Player" />
     </application>
 </manifest>

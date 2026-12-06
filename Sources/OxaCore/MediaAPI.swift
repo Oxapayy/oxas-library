@@ -238,10 +238,31 @@ struct MediaAPI {
         })
     }
     func preparePlayback(_ item: Media, subtitleLanguage: String = "en") async throws -> Media {
-        guard item.websiteItem != nil else { return item }
+        guard item.websiteItem != nil else {
+            guard [.plex, .jellyfin, .emby].contains(source.kind), item.kind != .channel else { return item }
+            var prepared = item
+            prepared.markers = SkipMarkers.merge(await serverMarkers(item), item.markers)
+            return prepared
+        }
         let client = WebsiteLibrary(source: source, endpoint: base)
         let connection = try await client.discover()
         return try await client.playable(item, connection: connection, subtitleLanguage: subtitleLanguage)
+    }
+    /// Intro and credits markers from Plex, Jellyfin (10.10+ media segments) or Emby
+    /// chapters. Older servers lack them; any failure or a slow answer only means no markers.
+    func serverMarkers(_ item: Media) async -> SkipMarkers? {
+        let api = self
+        let request: @Sendable () async -> SkipMarkers? = {
+            do {
+                switch api.source.kind {
+                case .plex: return SkipMarkers.plex(try await api.json("library/metadata/\(item.providerID)", query: ["includeMarkers": "1"]))
+                case .jellyfin: return SkipMarkers.jellyfin(try await api.json("MediaSegments/\(item.providerID)"))
+                case .emby: return SkipMarkers.emby(try await api.json("Users/\(api.credentials.userID)/Items/\(item.providerID)", query: ["Fields": "Chapters"]))
+                default: return nil
+                }
+            } catch { return nil }
+        }
+        return await SkipMarkers.within(4, request)
     }
     func playbackURL(_ item: Media, download: Bool = false) async throws -> URL {
         if item.websiteItem != nil {

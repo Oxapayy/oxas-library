@@ -3,6 +3,7 @@ package app.oxas.tv
 import android.annotation.SuppressLint
 import android.content.Intent
 import android.content.pm.ApplicationInfo
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.os.Bundle
 import android.view.View
@@ -64,8 +65,11 @@ class MainActivity : ComponentActivity() {
                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
                     request.url.host != WebViewAssetLoader.DEFAULT_DOMAIN
 
-                // Progress the player saved while Android had closed the library goes in now.
-                override fun onPageFinished(view: WebView, url: String) = NativeBridge.replayPending(this@MainActivity)
+                // Until the page has loaded, the player's reports wait (see NativeBridge.playbackEvent).
+                override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) = NativeBridge.pageStarted(view)
+
+                // Progress the player saved while Android had closed the library, or while the page loaded, goes in now.
+                override fun onPageFinished(view: WebView, url: String) = NativeBridge.pageFinished(this@MainActivity, view)
             }
         }
         NativeBridge.attach(this, web)
