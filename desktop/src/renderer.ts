@@ -40,7 +40,7 @@ function prefetchPlayers() {
 declare global {
   interface Window {
     oxa: {
-      capabilities?: { web?: boolean; downloads?: boolean };
+      capabilities?: { web?: boolean; downloads?: boolean; tv?: boolean; nativePlayer?: boolean };
       command: (action: string, args?: any) => Promise<any>;
       onUpdate: (fn: (s: any) => void) => () => void;
       onAction: (fn: (s: string) => void) => () => void;
@@ -48,6 +48,8 @@ declare global {
   }
 }
 const webMode = window.oxa.capabilities?.web === true;
+// The Android TV app plays through Android's own player, which also takes plain-HTTP links.
+const nativePlayer = window.oxa.capabilities?.nativePlayer === true;
 const downloadsEnabled =
   !webMode && window.oxa.capabilities?.downloads !== false;
 const $ = (s: string) => document.querySelector(s) as any;
@@ -170,6 +172,7 @@ function allowedMediaURL(raw: string, caption = false, direct = false) {
   if (!webMode) return raw.startsWith("oxa://");
   try {
     const url = new URL(raw, location.href);
+    if (nativePlayer) return url.protocol === "https:" || url.protocol === "http:";
     if (caption && url.protocol === "blob:")
       return url.origin === location.origin;
     // Web playback and TMDB artwork load straight from their HTTPS servers.
@@ -796,8 +799,9 @@ function downloads() {
 }
 // huhu.to live channels send plain HTTP streams that browsers block, so the
 // web version opens huhu.to's own Live TV page instead of a dead player.
+// The TV app plays them in its native player.
 function livePlay(m: any) {
-  const source = webMode && state.sources.find((s: any) => s.id === m.sourceID);
+  const source = webMode && !nativePlayer && state.sources.find((s: any) => s.id === m.sourceID);
   if (
     source?.kind === "Library URL" &&
     /^(www\.)?huhu\.to$/i.test(source.host || "")
@@ -1048,10 +1052,10 @@ function accountForm(mode = "signin") {
 }
 // Many hosted servers block browser playback; the native apps can still play them.
 const appHint = () =>
-  `<p class="info app-hint">Some servers only play in the Oxa’s Library app. <a href="/#downloads" target="_blank" rel="noopener">Get it for iPhone, Mac or Windows</a></p>`;
+  nativePlayer ? "" : `<p class="info app-hint">Some servers only play in the Oxa’s Library app. <a href="/#downloads" target="_blank" rel="noopener">Get it for iPhone, Mac or Windows</a></p>`;
 // The web version opens a server on its own hosting page in a new tab.
 function hostPage(c: any) {
-  if (!webMode || typeof c.pageURL !== "string") return "";
+  if (!webMode || nativePlayer || typeof c.pageURL !== "string") return "";
   try {
     const url = new URL(c.pageURL);
     return url.protocol === "https:" ? url.href : "";
@@ -1134,6 +1138,10 @@ async function showPlayer(result: any) {
     );
   if (webMode && result.caption && !allowedMediaURL(result.caption, true))
     result = { ...result, caption: undefined };
+  if (nativePlayer) {
+    (window as any).oxa.nativePlay?.(result);
+    return;
+  }
   await saveProgress();
   destroyPlayer();
   playback = result;
