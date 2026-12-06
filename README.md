@@ -73,6 +73,19 @@ macOS packages target version 14 and later. Windows packages target Windows 10/1
 
 The browser client is in `web/`, without offline downloads. See [web build, gateway contract and browser limits](docs/WEB.md). Its hosted gateway remains private; compiling the public client does not provision that service.
 
+### Android TV and Fire TV
+
+The TV app in `android-tv/` runs the same library interface as the web client, bundled into the app, with remote-control navigation. Provider requests run on the TV itself through Android, and playback uses Android's own player (Media3), which plays HLS, MP4, MPEG-TS live streams and plain-HTTP links. Watch progress syncs with the other apps through the optional account.
+
+Requirements: JDK 17, the Android SDK (platform 35, build tools 35) and Node.js 24 with `npm ci` in `web/` and `desktop/`.
+
+```sh
+node android-tv/web/build.mjs
+cd android-tv && ./gradlew assembleDebug
+```
+
+Release builds read their signing key from `android-tv/keystore.properties`, which is not part of the repository. Install on Android TV 7.1 or later and Fire TV (Fire OS 6 or later) by allowing installs from unknown sources and opening the APK, for example with the Downloader app.
+
 ## License and attribution
 
 [MIT](LICENSE) for application code and original assets. Third-party package licenses and the TMDB brand-asset exception are listed in [NOTICE.md](NOTICE.md). Optional TMDB metadata uses the user's own API read token and displays required attribution. Protocol reference: [mHub v2](https://github.com/MediaHubMX/protocol). Native playback/offline reference: [Apple AVFoundation](https://developer.apple.com/documentation/avfoundation/using-avfoundation-to-play-and-persist-http-live-streams).

@@ -1,0 +1,10 @@
+<resources>
+    <style name="Theme.Oxa" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@android:color/black</item>
+        <item name="android:colorAccent">#65BBDB</item>
+        <item name="android:windowFullscreen">true</item>
+    </style>
+    <style name="Theme.Oxa.Player">
+        <item name="android:windowBackground">@android:color/black</item>
+    </style>
+</resources>

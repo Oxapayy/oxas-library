@@ -6,6 +6,9 @@ import { libraryView, mergeMedia } from '../../desktop/src/library-view';
 import { kinds, uuid, hash, cloudKey, appleNow, bounded, ordered, nextEpisode, episodeChanges, forgetHistory, restoreSynced, syncedMatch, type Media, type Source, type Credentials } from '../../desktop/src/model';
 
 const BASE = '/web/api/';
+// In the Android TV app, provider operations run on the device (android-tv/web/host.ts) instead of the hosted service.
+const nativeHost = (globalThis as any).__oxaNative as undefined | { provider(body: any): Promise<{ status: number; data: any }> };
+const httpURL = (raw: string) => { try { return ['http:', 'https:'].includes(new URL(raw).protocol); } catch { return false; } };
 const listeners = new Set<(value: any) => void>();
 const actions = new Set<(value: string) => void>();
 const normalized = (raw: string) => {
@@ -13,9 +16,10 @@ const normalized = (raw: string) => {
 };
 const isHuhu = (source: Source, credentials: Credentials) => source.kind === 'Library URL' && normalized(credentials?.endpoint || '') === 'https://huhu.to';
 const mediaURL = (raw: string) => {
+  if (nativeHost) return httpURL(raw);
   try { const u = new URL(raw, location.origin); return u.origin === location.origin && u.pathname === '/web/api/media' && !!u.searchParams.get('token') || u.protocol === 'https:' && u.hostname === 'image.tmdb.org'; } catch { return false; }
 };
-const directURL = (raw: string) => { try { return new URL(raw).protocol === 'https:'; } catch { return false; } };
+const directURL = (raw: string) => { if (nativeHost) return httpURL(raw); try { return new URL(raw).protocol === 'https:'; } catch { return false; } };
 
 class BrowserEngine {
   disk = new BrowserDisk('oxa-web-v1', () => this.changed());
@@ -180,7 +184,9 @@ class BrowserEngine {
     try {
       const body = JSON.stringify({ operation, source, credentials, ...params });
       if (body.length > 131072) throw Error('The source request is too large. Refresh its library.');
-      const response = await fetch(BASE + 'provider', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, credentials: 'same-origin', signal: controller.signal, cache: 'no-store' });
+      const response = nativeHost
+        ? await nativeHost.provider(JSON.parse(body)).then(r => new Response(JSON.stringify(r.data), { status: r.status, headers: { 'Content-Type': 'application/json' } }))
+        : await fetch(BASE + 'provider', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, credentials: 'same-origin', signal: controller.signal, cache: 'no-store' });
       if (Number(response.headers.get('Content-Length')) > 6 * 1024 * 1024) throw Error('This library response is too large. Choose a smaller source.');
       const text = await response.text();
       if (text.length > 6 * 1024 * 1024) throw Error('This library response is too large. Choose a smaller source.');
@@ -255,7 +261,7 @@ class BrowserEngine {
     if (!(result.direct ? directURL(result.url) : mediaURL(result.url))) throw Error('The playback server returned an unsupported browser address.');
     this.merge([result.media]); this.active = { media: result.media, choice: result.choice || choice };
     this.disk.save();
-    return { ...result, headers: undefined, media: this.getProjection().wire(result.media), resume: this.disk.state.progress[m.id]?.completed ? 0 : this.disk.state.progress[m.id]?.seconds || 0 };
+    return { ...result, headers: nativeHost ? result.headers : undefined, media: this.getProjection().wire(result.media), resume: this.disk.state.progress[m.id]?.completed ? 0 : this.disk.state.progress[m.id]?.seconds || 0 };
   }
   private async next() {
     if (!this.active) return null;
@@ -396,7 +402,7 @@ class BrowserEngine {
         const addresses = { bitcoin: '3KZ8qzJpBZSj9BazUMqUcG761UpVivQKGV', litecoin: 'MTToUVnMpepWixDhUPBBG1SgdmxjifArwF' };
         if (!addresses[args.network]) throw Error('Unknown donation network.'); await navigator.clipboard.writeText(addresses[args.network]); return true;
       }
-      case 'licenses': return (await fetch('/web/THIRD-PARTY-NOTICES.txt')).text();
+      case 'licenses': return (await fetch(nativeHost ? './THIRD-PARTY-NOTICES.txt' : '/web/THIRD-PARTY-NOTICES.txt')).text();
       case 'external': {
         const raw = String(args.url || ''); if (!raw.startsWith('https://')) throw Error('Only HTTPS links can be opened.');
         window.open(raw, '_blank', 'noopener,noreferrer'); return true;
@@ -425,7 +431,7 @@ function chooseCaption(): Promise<{url:string} | null> {
 }
 const engine = new BrowserEngine();
 window.oxa = {
-  capabilities: { web: true, downloads: false },
+  capabilities: { web: true, downloads: false, ...(nativeHost ? { tv: true, nativePlayer: true } : {}) },
   command: (action, args) => engine.command(action, args),
   onUpdate: fn => { listeners.add(fn); return () => listeners.delete(fn); },
   onAction: fn => { actions.add(fn); return () => actions.delete(fn); },
