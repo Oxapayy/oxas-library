@@ -237,6 +237,10 @@ body.web-app {
     bottom: calc(220px + env(safe-area-inset-bottom));
     max-width: calc(100vw - 24px);
   }
+  .web-app #skip-intro {
+    right: 12px;
+    bottom: calc(220px + env(safe-area-inset-bottom));
+  }
 }
 
 @media (max-height: 500px) and (orientation: landscape) {
@@ -255,7 +259,8 @@ body.web-app {
   .web-app .player-buttons > * {
     flex-shrink: 0;
   }
-  .web-app #up-next {
+  .web-app #up-next,
+  .web-app #skip-intro {
     bottom: 125px;
   }
 }
@@ -414,4 +419,34 @@ body.player-open .web-notice {
 .web-app .channel-play:focus-visible {
   outline: 3px solid #a3d9f0;
   outline-offset: 3px;
+}
+/* Signing in on a TV (link.ts). */
+.web-app #device-link {
+  width: min(460px, calc(100vw - 24px));
+}
+#device-link p {
+  line-height: 1.55;
+}
+#device-link .link-code {
+  margin: 8px 0 18px;
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 32px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+}
+#device-link form p {
+  margin: 0;
+}
+#device-link input[name="code"] {
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 20px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+#device-link .link-switch {
+  margin: 14px 0 0;
+  text-align: center;
+}
+#account .link-note {
+  margin: -8px 0 16px;
 }

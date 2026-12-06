@@ -31,6 +31,8 @@ struct WebsiteSeason: Codable, Hashable {
     var name: String
     var type: String
     var number: Int
+    /// Episodes in the season, when the provider says.
+    var count: Int?
 }
 struct WebsiteStream: Codable, Hashable, Identifiable {
     var id: String { url.absoluteString }
@@ -182,7 +184,7 @@ struct WebsiteLibrary {
         let catalogs = body["catalogs"] as? [[String: Any]] ?? []
         updated.websiteItem?.seasons = catalogs.compactMap { row in
             guard let number = row["season"] as? Int, let id = row["id"] as? String else { return nil }
-            return WebsiteSeason(id: id, name: row["name"] as? String ?? "Season \(number)", type: row["type"] as? String ?? "video", number: number)
+            return WebsiteSeason(id: id, name: row["name"] as? String ?? "Season \(number)", type: row["type"] as? String ?? "video", number: number, count: SkipMarkers.positiveInt(row["count"]))
         }
         var children = (body["children"] as? [[String: Any]] ?? []).compactMap { media($0, addon: addon, parent: updated) }
         for catalog in catalogs where catalog["season"] is Int {
@@ -222,7 +224,12 @@ struct WebsiteLibrary {
         var seen: Set<URL> = []
         return (detailed, candidates.filter { seen.insert($0.url).inserted })
     }
-    func playable(_ item: Media, connection: WebsiteConnection, subtitleLanguage: String = "en", selected: WebsiteStream? = nil) async throws -> Media {
+    /// Resolves a playable stream. For an episode, intro and credits times are looked up
+    /// at the same time (`series` adds the season sizes); the lookup never delays
+    /// playback by more than about 4 seconds.
+    func playable(_ item: Media, connection: WebsiteConnection, subtitleLanguage: String = "en", selected: WebsiteStream? = nil, series: Media? = nil) async throws -> Media {
+        let ref = EpisodeRef(media: item, series: series)
+        let lookup = ref.map { ref in Task { await SkipMarkers.lookup(ref, within: 4) } }
         let detailed: Media, candidates: [WebsiteStream]
         if let selected { detailed = item; candidates = [selected] }
         else { (detailed, candidates) = try await sources(item, connection: connection) }
@@ -255,7 +262,9 @@ struct WebsiteLibrary {
                     guard (200...299).contains(probe.response.statusCode), HTTPClient.videoMIME(probe.response.mimeType) else { throw OxaError.message("This server returned a web page instead of a playable video. Choose another server.") }
                     if probe.response.mimeType?.lowercased().contains("mpegurl") == true { format = "hls" }
                 }
-                var result = detailed; result.stream = url; result.streamFormat = format; result.playbackHeaders = headers; result.websiteResolved = true; result.creditsStart = (body["creditsStart"] as? NSNumber)?.doubleValue
+                var result = detailed; result.stream = url; result.streamFormat = format; result.playbackHeaders = headers; result.websiteResolved = true
+                let native = SkipMarkers(introStart: SkipMarkers.finite(body["introStart"]), introEnd: SkipMarkers.finite(body["introEnd"]), creditsStart: SkipMarkers.finite(body["creditsStart"]), source: "provider")
+                result.markers = SkipMarkers.merge(native, await lookup?.value)
                 let aliases = subtitleLanguage == "de" ? ["de", "deu", "ger"] : ["en", "eng"]
                 if subtitleLanguage != "off", let caption = (body["subtitles"] as? [[String: Any]] ?? []).first(where: { aliases.contains($0["language"] as? String ?? "") }), let raw = caption["url"] as? String, let captionURL = URL(string: raw, relativeTo: url)?.absoluteURL {
                     result.subtitleURL = try checked(captionURL); result.subtitleLanguage = subtitleLanguage

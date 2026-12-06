@@ -1,0 +1,53 @@
+/* TV: a clear focus ring the viewer can follow from across the room, no hover effects. */
+html.tv { --tv-focus: #65bbdb; scroll-behavior: smooth; }
+html.tv *:focus { outline: none; }
+html.tv *:focus-visible,
+html.tv button:focus,
+html.tv a:focus,
+html.tv select:focus,
+html.tv input:focus {
+  outline: 4px solid var(--tv-focus) !important;
+  outline-offset: 4px;
+  border-radius: 12px;
+}
+html.tv .poster:focus .cover,
+html.tv .continue-card:focus .cover,
+html.tv .episode-thumb:focus {
+  box-shadow: 0 0 0 4px var(--tv-focus), 0 12px 40px rgba(0, 0, 0, 0.6);
+  transform: scale(1.04);
+}
+html.tv .poster:focus,
+html.tv .continue-card:focus { outline: none !important; }
+html.tv .poster .cover,
+html.tv .continue-card .cover { transition: transform 0.15s ease, box-shadow 0.15s ease; }
+/* Hints that only make sense in a desktop browser. */
+html.tv #ad-notice,
+html.tv .app-hint,
+html.tv #pip,
+html.tv #import-caption { display: none !important; }
+@media (prefers-reduced-motion: reduce) {
+  html.tv .poster:focus .cover, html.tv .continue-card:focus .cover { transform: none; }
+}
+/* Sign-in with a phone: a QR code and a short code on the account dialog (link.ts). */
+html.tv #account.tv-link-open { width: min(1040px, calc(100vw - 80px)); }
+.tv-link-body { display: grid; grid-template-columns: 360px 1fr; gap: 48px; align-items: center; }
+.tv-link-qr {
+  width: 360px; aspect-ratio: 1; border-radius: 18px; overflow: hidden;
+  background: #fff; color: #333; display: grid; place-items: center; font-size: 16px;
+}
+.tv-link-qr svg { display: block; width: 100%; height: 100%; }
+.tv-link-qr.tv-link-spent svg { opacity: 0.12; }
+.tv-link-lead { margin: 0 0 14px; font-size: 26px; font-weight: 600; }
+.tv-link-steps { margin: 0 0 28px; padding-left: 24px; color: var(--text-2); font-size: 19px; line-height: 1.55; }
+.tv-link-manual { margin: 0 0 6px; color: var(--text-2); font-size: 18px; }
+.tv-link-manual strong { color: var(--text); font-weight: 600; }
+.tv-link-code {
+  margin: 0 0 18px; font-size: 56px; font-weight: 700; letter-spacing: 0.08em; line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+.tv-link-status { margin: 0; min-height: 1.5em; color: var(--text-2); font-size: 17px; }
+.tv-link-status.error { color: #ff9ca3; }
+.tv-link-retry { margin-top: 16px; }
+.tv-link-options { display: grid; gap: 10px; margin-top: 20px; }
+.tv-link-options .check { font-size: 16px; }
+.tv-link-actions { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 28px; }

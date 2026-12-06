@@ -51,9 +51,9 @@ desktop/playwright-report/
 /website/_headers
 
 # Android TV build output and local signing
-/android-tv/.gradle/
-/android-tv/build/
-/android-tv/app/build/
-/android-tv/local.properties
-/android-tv/keystore.properties
-/android-tv/app/src/main/assets/web/
+/android/.gradle/
+/android/build/
+/android/app/build/
+/android/local.properties
+/android/keystore.properties
+/android/app/src/*/assets/web/

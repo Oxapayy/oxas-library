@@ -48,7 +48,7 @@ import CryptoKit
             try? vault.save(Credentials(endpoint: endpoint), id: source.id)
             state.sources = [source]
             var first = Media(id: "fixture-episode-1", sourceID: source.id, providerID: "episode-1", title: "First Episode", kind: .episode, duration: 24)
-            first.stream = URL(string: endpoint); first.seriesID = "fixture-series"; first.seriesTitle = "The Quiet Coast"; first.season = 1; first.episode = 1; first.creditsStart = 15
+            first.stream = URL(string: endpoint); first.seriesID = "fixture-series"; first.seriesTitle = "The Quiet Coast"; first.season = 1; first.episode = 1; first.creditsStart = 15; first.introStart = 1; first.introEnd = 11
             var next = first; next.id = "fixture-episode-2"; next.providerID = "episode-2"; next.title = "Second Episode"; next.episode = 2
             state.media = [first, next]
             Task { await self.play(first) }
@@ -365,7 +365,7 @@ import CryptoKit
         let context = libraryEpoch
         let api = try api(selection.media.sourceID)
         let client = WebsiteLibrary(source: api.source, endpoint: api.base)
-        let prepared = try await client.playable(selection.media, connection: client.discover(), subtitleLanguage: state.preferences.subtitleLanguage, selected: choice)
+        let prepared = try await client.playable(selection.media, connection: client.discover(), subtitleLanguage: state.preferences.subtitleLanguage, selected: choice, series: seriesItem(for: selection.media))
         try Task.checkCancellation()
         guard context == libraryEpoch else { throw CancellationError() }
         if selection.download {
@@ -379,6 +379,11 @@ import CryptoKit
         if playback == nil { pendingPlayback = next } else { playback = next }
         sourceSelection = nil
     }
+    /// The series of a website episode, whose ids and season sizes the intro lookup uses.
+    func seriesItem(for item: Media) -> Media? {
+        guard item.kind == .episode, let seriesID = item.seriesID else { return nil }
+        return catalog.first { $0.sourceID == item.sourceID && $0.providerID == seriesID && $0.kind == .series }
+    }
     func presentPendingPlayback() { if let next = pendingPlayback { pendingPlayback = nil; playback = next } }
     func retryPlayback(_ active: Playback) async throws -> Playback {
         let context = libraryEpoch
@@ -389,7 +394,7 @@ import CryptoKit
             let connection = try await client.discover()
             let (detailed, choices) = try await client.sources(active.media, connection: connection)
             guard let freshChoice = choices.first(where: { $0.name == choice.name && $0.languages == choice.languages && $0.quality == choice.quality && $0.url.host == choice.url.host }) else { throw OxaError.message("This server is no longer listed. Choose another source.") }
-            let prepared = try await client.playable(detailed, connection: connection, subtitleLanguage: state.preferences.subtitleLanguage, selected: freshChoice)
+            let prepared = try await client.playable(detailed, connection: connection, subtitleLanguage: state.preferences.subtitleLanguage, selected: freshChoice, series: seriesItem(for: active.media))
             guard context == libraryEpoch else { throw CancellationError() }
             guard let url = prepared.stream else { throw OxaError.message("No playable stream was returned.") }
             return Playback(id: active.id, selectedSource: freshChoice, media: prepared, url: url)

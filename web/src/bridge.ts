@@ -2,12 +2,14 @@ import { BrowserDisk } from './storage';
 // The web app ships the same client as the desktop release it was built with.
 declare const __OXA_VERSION__: string;
 import { BrowserCloud } from './cloud';
+import { DeviceLink } from './device-link';
 import { libraryView, mergeMedia } from '../../desktop/src/library-view';
 import { kinds, uuid, hash, cloudKey, appleNow, bounded, ordered, nextEpisode, episodeChanges, forgetHistory, restoreSynced, syncedMatch, type Media, type Source, type Credentials } from '../../desktop/src/model';
+import { episodeRef, lookupMarkers, mergeMarkers, rankChoices, MAX_SERVER_ATTEMPTS } from '../../desktop/src/markers';
 
 const BASE = '/web/api/';
-// In the Android TV app, provider operations run on the device (android-tv/web/host.ts) instead of the hosted service.
-const nativeHost = (globalThis as any).__oxaNative as undefined | { provider(body: any): Promise<{ status: number; data: any }> };
+// In the Android apps (TV, phones and tablets), provider operations run on the device (android/web/host.ts) instead of the hosted service.
+const nativeHost = (globalThis as any).__oxaNative as undefined | { tv?: boolean; openExternal?(url: string): void; provider(body: any): Promise<{ status: number; data: any }> };
 const httpURL = (raw: string) => { try { return ['http:', 'https:'].includes(new URL(raw).protocol); } catch { return false; } };
 const listeners = new Set<(value: any) => void>();
 const actions = new Set<(value: string) => void>();
@@ -20,10 +22,32 @@ const mediaURL = (raw: string) => {
   try { const u = new URL(raw, location.origin); return u.origin === location.origin && u.pathname === '/web/api/media' && !!u.searchParams.get('token') || u.protocol === 'https:' && u.hostname === 'image.tmdb.org'; } catch { return false; }
 };
 const directURL = (raw: string) => { if (nativeHost) return httpURL(raw); try { return new URL(raw).protocol === 'https:'; } catch { return false; } };
+// Intro and credits times come from public databases, called from this device
+// (never through the hosted service). Playback waits for them at most MARKER_WAIT.
+const MARKER_WAIT = 4000;
+async function markerJSON(url: string) {
+  const controller = new AbortController(), timer = setTimeout(() => controller.abort(), 6000);
+  try {
+    const r = await window.fetch(url, { headers: { Accept: 'application/json' }, credentials: 'omit', signal: controller.signal });
+    return r.ok ? await r.json() : null;
+  } catch { return null; } finally { clearTimeout(timer); }
+}
+function settle<T>(pending: Promise<T> | null, deadline: number) {
+  if (!pending) return Promise.resolve(null);
+  let timer: ReturnType<typeof setTimeout>;
+  return Promise.race([pending, new Promise<null>(r => { timer = setTimeout(() => r(null), deadline - Date.now()); })]).finally(() => clearTimeout(timer));
+}
+// from: the playback this one replaces; a newer one (or closing the player) while this resolves makes it give way.
+type PlayOptions = { alternatives?: any[]; resume?: number; auto?: boolean; from?: any };
+const SUPERSEDED = Symbol('superseded');
+// What 'next' and 'alternate' answer when the player moved on (another server, another episode, or closed) while they resolved.
+const superseded = { superseded: true };
 
 class BrowserEngine {
   disk = new BrowserDisk('oxa-web-v1', () => this.changed());
   cloud = new BrowserCloud(this.disk, () => this.switched(), () => this.invalidate());
+  // Signing in on a TV with a phone (the TV shows a QR code, the phone approves it).
+  link = new DeviceLink(this.cloud);
   initializing = true;
   loadingMessage = 'Connecting your library…';
   fatal = '';
@@ -127,7 +151,7 @@ class BrowserEngine {
   private getProjection() {
     if (this.projectionRevision !== this.revision) {
       this.wireIndex = new Map(this.disk.state.media.map(m => [hash(m.id), m]));
-      this.projection = libraryView(this.disk.state, (raw, sourceID) => raw && (mediaURL(raw) ? raw : this.art.get(sourceID + ':' + raw)));
+      this.projection = libraryView(this.disk.state, (raw, sourceID) => this.artwork(raw, sourceID));
       this.projectionRevision = this.revision;
     }
     return this.projection;
@@ -173,6 +197,14 @@ class BrowserEngine {
     }
     mergeMedia(this.disk.state, items); this.revision++;
   }
+  // Artwork the provider mapped (hosted media links, or on Android same-origin artwork with its
+  // access token) wins on Android; otherwise a directly loadable URL is used as it is.
+  private artwork(raw: string, sourceID: string) {
+    if (!raw) return raw;
+    const mapped = this.art.get(sourceID + ':' + raw);
+    if (nativeHost && mapped) return mapped;
+    return mediaURL(raw) ? raw : mapped;
+  }
   private async rpc(sourceID: string, operation: string, params: any = {}) {
     const source = this.disk.state.sources.find(s => s.id === sourceID);
     const credentials = this.disk.state.credentials[sourceID];
@@ -184,16 +216,23 @@ class BrowserEngine {
     try {
       const body = JSON.stringify({ operation, source, credentials, ...params });
       if (body.length > 131072) throw Error('The source request is too large. Refresh its library.');
-      const response = nativeHost
-        ? await nativeHost.provider(JSON.parse(body)).then(r => new Response(JSON.stringify(r.data), { status: r.status, headers: { 'Content-Type': 'application/json' } }))
-        : await fetch(BASE + 'provider', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, credentials: 'same-origin', signal: controller.signal, cache: 'no-store' });
-      if (Number(response.headers.get('Content-Length')) > 6 * 1024 * 1024) throw Error('This library response is too large. Choose a smaller source.');
-      const text = await response.text();
-      if (text.length > 6 * 1024 * 1024) throw Error('This library response is too large. Choose a smaller source.');
-      let data; try { data = JSON.parse(text); } catch { throw Error('The library service is unavailable. Retry shortly.'); }
+      let ok: boolean, data: any;
+      if (nativeHost) {
+        // On the device the provider's own limits apply (catalog size, per-response size, storage);
+        // the hosted service's response cap below does not.
+        const r = await nativeHost.provider(JSON.parse(body));
+        ok = r.status >= 200 && r.status < 300; data = JSON.parse(JSON.stringify(r.data ?? {}));
+      } else {
+        const response = await fetch(BASE + 'provider', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, credentials: 'same-origin', signal: controller.signal, cache: 'no-store' });
+        if (Number(response.headers.get('Content-Length')) > 6 * 1024 * 1024) throw Error('This library response is too large. Choose a smaller source.');
+        const text = await response.text();
+        if (text.length > 6 * 1024 * 1024) throw Error('This library response is too large. Choose a smaller source.');
+        try { data = JSON.parse(text); } catch { throw Error('The library service is unavailable. Retry shortly.'); }
+        ok = response.ok;
+      }
       check();
       if (this.disk.state.sources.find(s => s.id === sourceID) !== source || JSON.stringify(this.disk.state.credentials[sourceID]) !== credentialVersion) throw Error('This source changed while loading. Retry with its current connection.');
-      if (!response.ok || data.error) throw Error(typeof data.error === 'string' && !/https?:\/\/|[?&](token|password|key)=/i.test(data.error) ? data.error : 'The source request could not complete. Retry or choose another server.');
+      if (!ok || data.error) throw Error(typeof data.error === 'string' && !/https?:\/\/|[?&](token|password|key)=/i.test(data.error) ? data.error : 'The source request could not complete. Retry or choose another server.');
       // The provider may fill its cached manifest; it must not restore user
       // permissions or an old source name after an in-flight edit.
       if (data.source?.id === sourceID && data.source.websiteConnection) source.websiteConnection = data.source.websiteConnection;
@@ -236,15 +275,22 @@ class BrowserEngine {
     const p = this.getProjection();
     return { media: p.wire(result.media), episodes: ordered(episodes).map(p.wire), seasons: result.media.websiteItem?.seasons || [] };
   }
-  private async play(id: string, choiceID?: string) {
-    let m = this.item(id); const check = this.guard(m.sourceID);
+  private episodeMarkers(m: Media) {
+    if (!m.websiteItem || m.kind !== 'episode') return null;
+    const series = this.disk.state.media.find(x => x.sourceID === m.sourceID && x.providerID === m.seriesID && x.kind === 'series');
+    return lookupMarkers(episodeRef(m, series), markerJSON);
+  }
+  private offer(m: Media, media: Media, choice: any) { const key = uuid(); this.choices.set(key, { mediaID: m.id, media, choice }); return key; }
+  private async play(id: string, choiceID?: string, options: PlayOptions = {}) {
+    let m = this.item(id); const check = this.guard(m.sourceID), deadline = Date.now() + MARKER_WAIT;
     if (m.id.startsWith('cloud:')) {
       const real = syncedMatch(this.disk.state, m);
       if (!real) throw Error('This title was synced from another device. Refresh its source in Settings, or open the series once, to play it here.');
       restoreSynced(this.disk.state, m); this.disk.save();
       m = real;
     }
-    let choice;
+    let choice, lookup: Promise<any> | null = null;
+    const episodeID = m.id;
     if (m.websiteItem) {
       if (!choiceID) {
         const result = await this.rpc(m.sourceID, 'sources', { media: m }); check(); this.merge([result.media]);
@@ -255,13 +301,46 @@ class BrowserEngine {
       }
       const selected = this.choices.get(choiceID);
       if (!selected || selected.mediaID !== m.id) throw Error('Source selection expired. Choose the server again.');
+      lookup = this.episodeMarkers(m);
       m = selected.media; choice = selected.choice;
     }
+    const sourcesMedia = m;
     const result = await this.rpc(m.sourceID, 'playback', { media: m, choice, subtitleLanguage: this.disk.state.preferences.subtitleLanguage }); check();
     if (!(result.direct ? directURL(result.url) : mediaURL(result.url))) throw Error('The playback server returned an unsupported browser address.');
-    this.merge([result.media]); this.active = { media: result.media, choice: result.choice || choice };
+    // Skip times belong to this playback, not to the saved library entry.
+    const { markers: own, ...media } = result.media || {};
+    const markers = mergeMarkers(own, await settle(lookup, deadline)); check();
+    if (options.from !== undefined && this.active !== options.from) throw SUPERSEDED;
+    const played = result.choice || choice;
+    this.merge([media]); this.active = { media, choice: played, episodeID, sourcesMedia, alternatives: options.alternatives || [] };
     this.disk.save();
-    return { ...result, headers: nativeHost ? result.headers : undefined, media: this.getProjection().wire(result.media), resume: this.disk.state.progress[m.id]?.completed ? 0 : this.disk.state.progress[m.id]?.seconds || 0 };
+    return {
+      ...result, headers: nativeHost ? result.headers : undefined, media: this.getProjection().wire(media),
+      resume: options.resume != null ? options.resume : this.disk.state.progress[m.id]?.completed ? 0 : this.disk.state.progress[m.id]?.seconds || 0,
+      markers: markers || undefined, server: played ? { name: played.name, languages: played.languages, quality: played.quality } : undefined,
+      auto: options.auto || undefined, alternatives: options.auto ? options.alternatives?.length || 0 : undefined,
+      autoplay: this.disk.state.preferences.autoplay === true,
+    };
+  }
+  // Plays the first server in order that resolves, at most MAX_SERVER_ATTEMPTS; the untried
+  // rest stay available to 'alternate'. Undefined when none resolved, null when playback moved on.
+  private async firstPlayable(m: Media, media: Media, ranked: any[], resume?: number) {
+    const previous = this.active, check = this.guard(m.sourceID);
+    for (let i = 0; i < ranked.length && i < MAX_SERVER_ATTEMPTS; i++) {
+      if (this.active !== previous) return null;
+      try { return await this.play(hash(m.id), this.offer(m, media, ranked[i]), { alternatives: ranked.slice(i + 1), resume, auto: true, from: previous }); }
+      catch { check(); }
+    }
+    return this.active !== previous ? null : undefined;
+  }
+  private async alternate(seconds: number) {
+    const previous = this.active;
+    if (!previous?.alternatives?.length) return null;
+    const rest = previous.alternatives; previous.alternatives = [];
+    const m = this.disk.state.media.find(x => x.id === previous.episodeID);
+    if (!m) return null;
+    const played = await this.firstPlayable(m, previous.sourcesMedia, rest, Number.isFinite(seconds) && seconds >= 0 ? seconds : undefined);
+    return played === null ? superseded : played || null;
   }
   private async next() {
     if (!this.active) return null;
@@ -274,13 +353,18 @@ class BrowserEngine {
         if (number != null) { const rows = await this.rpc(parent.sourceID, 'episodes', { media: parent, season: number }); check(); this.merge(rows); m = nextEpisode(this.disk.state.media, previous.media); }
       }
     }
-    if (!m || previous !== this.active) return null;
+    if (previous !== this.active) return superseded;
+    if (!m) return null;
     if (m.websiteItem && previous.choice) {
       const options = await this.rpc(m.sourceID, 'sources', { media: m }); check();
-      const choice = options.sources.find(c => c.name === previous.choice.name && c.quality === previous.choice.quality && JSON.stringify(c.languages) === JSON.stringify(previous.choice.languages));
-      if (choice) { const key = uuid(); this.choices.set(key, { mediaID: m.id, media: options.media, choice }); return this.play(hash(m.id), key); }
+      if (previous !== this.active) return superseded;
+      this.merge([options.media]);
+      // The same server first (servers differ in language), then the closest ones; the server list when none resolves.
+      const played = await this.firstPlayable(m, options.media, rankChoices(options.sources || [], previous.choice));
+      if (played !== undefined) return played || superseded;
     }
-    return this.play(hash(m.id));
+    try { return await this.play(hash(m.id), undefined, { from: previous }); }
+    catch (error) { if (error === SUPERSEDED) return superseded; throw error; }
   }
   async command(action: string, args: any = {}) {
     await this.ready;
@@ -340,7 +424,10 @@ class BrowserEngine {
         this.merge(rows); this.disk.save(); this.changed(); return rows.map(this.getProjection().wire);
       }
       case 'play': return this.play(args.id, args.choiceID);
-      case 'next': return this.next();
+      // The native player asks with auto: true when a video ends; that follows the autoplay setting.
+      case 'next': return args.auto === true && !this.disk.state.preferences.autoplay ? null : this.next();
+      // After a video fails to load: the next untried server for the same episode, at that position.
+      case 'alternate': return this.alternate(Number(args.seconds));
       case 'progress': {
         const m = this.item(args.id), seconds = bounded(args.seconds), duration = bounded(args.duration);
         if (m.kind === 'episode' && m.seriesID) {
@@ -379,6 +466,16 @@ class BrowserEngine {
       }
       case 'welcome': this.disk.write('ui', { ...this.disk.read('ui', {}), hideWelcome: !!args.hide }); await this.disk.flushPending(); return true;
       case 'account': { const result = await this.cloud.auth(String(args.action), args); await this.ensureDefault(); this.invalidate(); this.refreshMissing(); return result; }
+      case 'link.start': return this.link.start(String(args.device || 'TV'));
+      case 'link.poll': {
+        const result = await this.link.poll(args.includeGuest !== false);
+        if (result.status === 'signedIn') { await this.ensureDefault(); this.invalidate(); this.refreshMissing(); }
+        return result;
+      }
+      case 'link.cancel': await this.link.cancel(); return true;
+      case 'link.lookup': return this.link.lookup(args.code);
+      case 'link.approve': return this.link.approve(args.code, args.tvKey);
+      case 'link.decline': return this.link.decline(args.code);
       case 'signout': await this.cloud.signout(); await this.ensureDefault(); this.invalidate(); this.refreshMissing(); return this.view();
       case 'sync': await this.cloud.sync(); this.invalidate(); this.refreshMissing(); return this.view();
       case 'deleteAccount': await this.cloud.deleteAccount(String(args.password || '')); await this.ensureDefault(); this.invalidate(); this.refreshMissing(); return this.view();
@@ -392,7 +489,7 @@ class BrowserEngine {
         const m = this.item(args.id), token = this.disk.read('metadata-' + this.disk.scope, {}).token;
         if (!this.disk.state.preferences.externalMetadata || !token) throw Error('Add your TMDB read token in Settings first.');
         const rows = await this.rpc(m.sourceID, 'metadataSearch', { query: m.title, kind: m.kind, token }); this.metadataChoices.clear();
-        return rows.map(fields => { const id = uuid(); this.metadataChoices.set(id, { mediaID: m.id, fields }); return { id, ...fields, poster: fields.poster && this.art.get(m.sourceID + ':' + fields.poster) }; });
+        return rows.map(fields => { const id = uuid(); this.metadataChoices.set(id, { mediaID: m.id, fields }); return { id, ...fields, poster: fields.poster && this.artwork(fields.poster, m.sourceID) }; });
       }
       case 'metadata.apply': {
         const m = this.item(args.id), choice = this.metadataChoices.get(args.choiceID); if (!choice || choice.mediaID !== m.id) throw Error('Metadata selection expired. Search again.');
@@ -404,8 +501,12 @@ class BrowserEngine {
       }
       case 'licenses': return (await fetch(nativeHost ? './THIRD-PARTY-NOTICES.txt' : '/web/THIRD-PARTY-NOTICES.txt')).text();
       case 'external': {
-        const raw = String(args.url || ''); if (!raw.startsWith('https://')) throw Error('Only HTTPS links can be opened.');
-        window.open(raw, '_blank', 'noopener,noreferrer'); return true;
+        // The Settings buttons name a target, as on the desktop; the browser has no update banner.
+        const links: Record<string, string> = { website: 'https://oxapay.cc', github: 'https://github.com/Oxapayy/oxas-library', release: 'https://github.com/Oxapayy/oxas-library/releases' };
+        const raw = (Object.prototype.hasOwnProperty.call(links, args.target) ? links[args.target] : '') || String(args.url || '');
+        if (!raw.startsWith('https://')) throw Error('Only HTTPS links can be opened.');
+        if (nativeHost?.openExternal) nativeHost.openExternal(raw); else window.open(raw, '_blank', 'noopener,noreferrer');
+        return true;
       }
       case 'fullscreen': { const player = document.querySelector('#player') as HTMLElement; if (document.fullscreenElement) await document.exitFullscreen(); else await player.requestFullscreen(); return true; }
       default: throw Error('This action is unavailable in the web app.');
@@ -431,7 +532,7 @@ function chooseCaption(): Promise<{url:string} | null> {
 }
 const engine = new BrowserEngine();
 window.oxa = {
-  capabilities: { web: true, downloads: false, ...(nativeHost ? { tv: true, nativePlayer: true } : {}) },
+  capabilities: { web: true, downloads: false, ...(nativeHost ? { tv: nativeHost.tv === true, nativePlayer: true } : {}) },
   command: (action, args) => engine.command(action, args),
   onUpdate: fn => { listeners.add(fn); return () => listeners.delete(fn); },
   onAction: fn => { actions.add(fn); return () => actions.delete(fn); },

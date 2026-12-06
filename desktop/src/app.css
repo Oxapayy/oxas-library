@@ -1860,6 +1860,19 @@ kbd {
 #up-next button {
   margin-right: 8px;
 }
+/* Stays on screen while the controls are hidden, where #up-next appears later. */
+#skip-intro {
+  position: absolute;
+  right: 32px;
+  bottom: 190px;
+  min-height: 48px;
+  padding: 12px 22px;
+  border-radius: var(--radius-l);
+  font-weight: 600;
+}
+#skip-intro:hover {
+  background: #2c2c2ef5;
+}
 #player.idle .player-top,
 #player.idle .player-bottom {
   opacity: 0;

@@ -1,0 +1,4 @@
+/* Phones and tablets: touch feedback comes from the interface itself, not the browser's grey flash. */
+html { -webkit-tap-highlight-color: transparent; overscroll-behavior: none; }
+/* Hints that only make sense in a desktop browser. */
+#ad-notice, .app-hint, #pip, #import-caption { display: none !important; }

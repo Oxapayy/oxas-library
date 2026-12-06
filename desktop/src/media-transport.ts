@@ -4,11 +4,8 @@ import { randomBytes } from "node:crypto";
 import { bytes, request, webStream, cleanHeaders, local } from "./network";
 import type { Source } from "./model";
 import type { ArtworkCache } from "./artwork-cache";
-export const toVTT = (raw: string) =>
-  raw.trimStart().startsWith("WEBVTT")
-    ? raw
-    : "WEBVTT\n\n" +
-      raw.replace(/^\uFEFF/, "").replace(/(\d\d:\d\d:\d\d),(\d{3})/g, "$1.$2");
+import { toVTT } from "./captions";
+export { toVTT };
 // The source's trusted host determines network scope; a provider-supplied
 // stream URL must never widen that scope to private network addresses.
 export function sourceIsPublic(source: Source) {
