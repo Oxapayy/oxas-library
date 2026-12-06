@@ -1,6 +1,6 @@
 # Oxa’s Library
 
-An open-source, English-only iOS, macOS and Windows app for your personal films, series and live TV. Connect sources you are authorized to use, resume episodes and save supported media offline.
+An open-source, English-only iOS, macOS, Windows and Android app for your personal films, series and live TV. Connect sources you are authorized to use, resume episodes and save supported media offline.
 
 [Download for iOS](https://github.com/Oxapayy/oxas-library/releases/tag/v1.3.1) · [Website](https://oxapay.cc) · [Report an issue](https://github.com/Oxapayy/oxas-library/issues)
 
@@ -73,18 +73,23 @@ macOS packages target version 14 and later. Windows packages target Windows 10/1
 
 The browser client is in `web/`, without offline downloads. See [web build, gateway contract and browser limits](docs/WEB.md). Its hosted gateway remains private; compiling the public client does not provision that service.
 
-### Android TV and Fire TV
+### Android phones, tablets, Android TV and Fire TV
 
-The TV app in `android-tv/` runs the same library interface as the web client, bundled into the app, with remote-control navigation. Provider requests run on the TV itself through Android, and playback uses Android's own player (Media3), which plays HLS, MP4, MPEG-TS live streams and plain-HTTP links. Watch progress syncs with the other apps through the optional account.
+The Android project in `android/` builds two apps from one code base. Both run the same library interface as the web client, bundled into the app. Provider requests run on the device itself through Android, and playback uses Android's own player (Media3), which plays HLS, MP4, MPEG-TS live streams and plain-HTTP links. Watch progress syncs with the other apps through the optional account.
+
+| Flavor | App | Interface |
+| --- | --- | --- |
+| `mobile` | `app.oxas.library`, phones and tablets | The web client's responsive layout at the device width, touch input, system bars kept visible, landscape full-screen player |
+| `tv` | `app.oxas.tv`, Android TV and Fire TV | A fixed 1600-pixel layout with remote-control navigation, full screen |
 
 Requirements: JDK 17, the Android SDK (platform 35, build tools 35) and Node.js 24 with `npm ci` in `web/` and `desktop/`.
 
 ```sh
-node android-tv/web/build.mjs
-cd android-tv && ./gradlew assembleDebug
+node android/web/build.mjs            # both interfaces; or: tv, mobile
+cd android && ./gradlew assembleMobileDebug assembleTvDebug
 ```
 
-Release builds read their signing key from `android-tv/keystore.properties`, which is not part of the repository. Install on Android TV 7.1 or later and Fire TV (Fire OS 6 or later) by allowing installs from unknown sources and opening the APK, for example with the Downloader app.
+Release builds (`assembleMobileRelease`, `assembleTvRelease`) read their signing key from `android/keystore.properties`, which is not part of the repository. The phone and tablet app needs Android 7.1 or later; install it by opening the APK and allowing installs from that browser or file manager. Install the TV app on Android TV 7.1 or later and Fire TV (Fire OS 6 or later) by allowing installs from unknown sources and opening the APK, for example with the Downloader app.
 
 ## License and attribution
 

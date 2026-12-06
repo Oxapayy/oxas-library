@@ -14,7 +14,9 @@ oxa.nativePlay = (result: any) => {
     url: result.url,
     format: result.format || "",
     headers: result.headers || {},
-    caption: result.caption || "",
+    // A source on the internet keeps the player off local network addresses.
+    publicOnly: result.publicOnly !== false,
+    captionText: result.captionText || "",
     resume: result.resume || 0,
     title: m.seriesTitle || m.title || "",
     subtitle: episodeLabel(m),
@@ -26,9 +28,11 @@ oxa.nativePlay = (result: any) => {
   try {
     await oxa.command("progress", { id: event.id, seconds: event.seconds, duration: event.duration, ended: event.ended === true });
   } catch {}
-  if (event.ended) {
+  // A report replayed after Android restarted the app has no player session to continue from.
+  if (event.ended && !event.replayed) {
     try {
-      const next = await oxa.command("next");
+      // Follows the "Play next episode automatically" setting.
+      const next = await oxa.command("next", { auto: true });
       if (next?.url) oxa.nativePlay(next);
     } catch {}
   }

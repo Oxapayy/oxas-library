@@ -1,3 +1,5 @@
+import "./back";
+
 // Remote-control navigation for the TV app: the arrow keys move focus to the nearest control in
 // that direction, OK activates it, and Back closes a dialog or returns to the library.
 document.documentElement.classList.add("tv");
@@ -147,16 +149,6 @@ new MutationObserver((records) => {
   for (const r of records)
     if (r.target instanceof HTMLDialogElement && r.target.open) { movedSinceOpen = false; setTimeout(() => focus(preferred()), 80); }
 }).observe(document.body, { attributes: true, attributeFilter: ["open"], subtree: true });
-
-// Called by Android's Back button. Returns true when the page handled it.
-(window as any).__oxaBack = () => {
-  const dialogs = [...document.querySelectorAll<HTMLDialogElement>("dialog[open]")];
-  const top = dialogs.at(-1);
-  if (top) { top.close(); return true; }
-  const home = document.querySelector<HTMLElement>('nav [data-page="Library"]');
-  if (home && home.getAttribute("aria-current") !== "page") { home.click(); return true; }
-  return false;
-};
 
 // Start with something focused so the remote works immediately.
 window.addEventListener("load", () => setTimeout(() => {

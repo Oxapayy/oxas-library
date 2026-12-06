@@ -6,8 +6,8 @@ import { libraryView, mergeMedia } from '../../desktop/src/library-view';
 import { kinds, uuid, hash, cloudKey, appleNow, bounded, ordered, nextEpisode, episodeChanges, forgetHistory, restoreSynced, syncedMatch, type Media, type Source, type Credentials } from '../../desktop/src/model';
 
 const BASE = '/web/api/';
-// In the Android TV app, provider operations run on the device (android-tv/web/host.ts) instead of the hosted service.
-const nativeHost = (globalThis as any).__oxaNative as undefined | { provider(body: any): Promise<{ status: number; data: any }> };
+// In the Android apps (TV, phones and tablets), provider operations run on the device (android/web/host.ts) instead of the hosted service.
+const nativeHost = (globalThis as any).__oxaNative as undefined | { tv?: boolean; openExternal?(url: string): void; provider(body: any): Promise<{ status: number; data: any }> };
 const httpURL = (raw: string) => { try { return ['http:', 'https:'].includes(new URL(raw).protocol); } catch { return false; } };
 const listeners = new Set<(value: any) => void>();
 const actions = new Set<(value: string) => void>();
@@ -127,7 +127,7 @@ class BrowserEngine {
   private getProjection() {
     if (this.projectionRevision !== this.revision) {
       this.wireIndex = new Map(this.disk.state.media.map(m => [hash(m.id), m]));
-      this.projection = libraryView(this.disk.state, (raw, sourceID) => raw && (mediaURL(raw) ? raw : this.art.get(sourceID + ':' + raw)));
+      this.projection = libraryView(this.disk.state, (raw, sourceID) => this.artwork(raw, sourceID));
       this.projectionRevision = this.revision;
     }
     return this.projection;
@@ -173,6 +173,14 @@ class BrowserEngine {
     }
     mergeMedia(this.disk.state, items); this.revision++;
   }
+  // Artwork the provider mapped (hosted media links, or on Android same-origin artwork with its
+  // access token) wins on Android; otherwise a directly loadable URL is used as it is.
+  private artwork(raw: string, sourceID: string) {
+    if (!raw) return raw;
+    const mapped = this.art.get(sourceID + ':' + raw);
+    if (nativeHost && mapped) return mapped;
+    return mediaURL(raw) ? raw : mapped;
+  }
   private async rpc(sourceID: string, operation: string, params: any = {}) {
     const source = this.disk.state.sources.find(s => s.id === sourceID);
     const credentials = this.disk.state.credentials[sourceID];
@@ -184,16 +192,23 @@ class BrowserEngine {
     try {
       const body = JSON.stringify({ operation, source, credentials, ...params });
       if (body.length > 131072) throw Error('The source request is too large. Refresh its library.');
-      const response = nativeHost
-        ? await nativeHost.provider(JSON.parse(body)).then(r => new Response(JSON.stringify(r.data), { status: r.status, headers: { 'Content-Type': 'application/json' } }))
-        : await fetch(BASE + 'provider', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, credentials: 'same-origin', signal: controller.signal, cache: 'no-store' });
-      if (Number(response.headers.get('Content-Length')) > 6 * 1024 * 1024) throw Error('This library response is too large. Choose a smaller source.');
-      const text = await response.text();
-      if (text.length > 6 * 1024 * 1024) throw Error('This library response is too large. Choose a smaller source.');
-      let data; try { data = JSON.parse(text); } catch { throw Error('The library service is unavailable. Retry shortly.'); }
+      let ok: boolean, data: any;
+      if (nativeHost) {
+        // On the device the provider's own limits apply (catalog size, per-response size, storage);
+        // the hosted service's response cap below does not.
+        const r = await nativeHost.provider(JSON.parse(body));
+        ok = r.status >= 200 && r.status < 300; data = JSON.parse(JSON.stringify(r.data ?? {}));
+      } else {
+        const response = await fetch(BASE + 'provider', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, credentials: 'same-origin', signal: controller.signal, cache: 'no-store' });
+        if (Number(response.headers.get('Content-Length')) > 6 * 1024 * 1024) throw Error('This library response is too large. Choose a smaller source.');
+        const text = await response.text();
+        if (text.length > 6 * 1024 * 1024) throw Error('This library response is too large. Choose a smaller source.');
+        try { data = JSON.parse(text); } catch { throw Error('The library service is unavailable. Retry shortly.'); }
+        ok = response.ok;
+      }
       check();
       if (this.disk.state.sources.find(s => s.id === sourceID) !== source || JSON.stringify(this.disk.state.credentials[sourceID]) !== credentialVersion) throw Error('This source changed while loading. Retry with its current connection.');
-      if (!response.ok || data.error) throw Error(typeof data.error === 'string' && !/https?:\/\/|[?&](token|password|key)=/i.test(data.error) ? data.error : 'The source request could not complete. Retry or choose another server.');
+      if (!ok || data.error) throw Error(typeof data.error === 'string' && !/https?:\/\/|[?&](token|password|key)=/i.test(data.error) ? data.error : 'The source request could not complete. Retry or choose another server.');
       // The provider may fill its cached manifest; it must not restore user
       // permissions or an old source name after an in-flight edit.
       if (data.source?.id === sourceID && data.source.websiteConnection) source.websiteConnection = data.source.websiteConnection;
@@ -340,7 +355,8 @@ class BrowserEngine {
         this.merge(rows); this.disk.save(); this.changed(); return rows.map(this.getProjection().wire);
       }
       case 'play': return this.play(args.id, args.choiceID);
-      case 'next': return this.next();
+      // The native player asks with auto: true when a video ends; that follows the autoplay setting.
+      case 'next': return args.auto === true && !this.disk.state.preferences.autoplay ? null : this.next();
       case 'progress': {
         const m = this.item(args.id), seconds = bounded(args.seconds), duration = bounded(args.duration);
         if (m.kind === 'episode' && m.seriesID) {
@@ -392,7 +408,7 @@ class BrowserEngine {
         const m = this.item(args.id), token = this.disk.read('metadata-' + this.disk.scope, {}).token;
         if (!this.disk.state.preferences.externalMetadata || !token) throw Error('Add your TMDB read token in Settings first.');
         const rows = await this.rpc(m.sourceID, 'metadataSearch', { query: m.title, kind: m.kind, token }); this.metadataChoices.clear();
-        return rows.map(fields => { const id = uuid(); this.metadataChoices.set(id, { mediaID: m.id, fields }); return { id, ...fields, poster: fields.poster && this.art.get(m.sourceID + ':' + fields.poster) }; });
+        return rows.map(fields => { const id = uuid(); this.metadataChoices.set(id, { mediaID: m.id, fields }); return { id, ...fields, poster: fields.poster && this.artwork(fields.poster, m.sourceID) }; });
       }
       case 'metadata.apply': {
         const m = this.item(args.id), choice = this.metadataChoices.get(args.choiceID); if (!choice || choice.mediaID !== m.id) throw Error('Metadata selection expired. Search again.');
@@ -404,8 +420,12 @@ class BrowserEngine {
       }
       case 'licenses': return (await fetch(nativeHost ? './THIRD-PARTY-NOTICES.txt' : '/web/THIRD-PARTY-NOTICES.txt')).text();
       case 'external': {
-        const raw = String(args.url || ''); if (!raw.startsWith('https://')) throw Error('Only HTTPS links can be opened.');
-        window.open(raw, '_blank', 'noopener,noreferrer'); return true;
+        // The Settings buttons name a target, as on the desktop; the browser has no update banner.
+        const links: Record<string, string> = { website: 'https://oxapay.cc', github: 'https://github.com/Oxapayy/oxas-library', release: 'https://github.com/Oxapayy/oxas-library/releases' };
+        const raw = (Object.prototype.hasOwnProperty.call(links, args.target) ? links[args.target] : '') || String(args.url || '');
+        if (!raw.startsWith('https://')) throw Error('Only HTTPS links can be opened.');
+        if (nativeHost?.openExternal) nativeHost.openExternal(raw); else window.open(raw, '_blank', 'noopener,noreferrer');
+        return true;
       }
       case 'fullscreen': { const player = document.querySelector('#player') as HTMLElement; if (document.fullscreenElement) await document.exitFullscreen(); else await player.requestFullscreen(); return true; }
       default: throw Error('This action is unavailable in the web app.');
@@ -431,7 +451,7 @@ function chooseCaption(): Promise<{url:string} | null> {
 }
 const engine = new BrowserEngine();
 window.oxa = {
-  capabilities: { web: true, downloads: false, ...(nativeHost ? { tv: true, nativePlayer: true } : {}) },
+  capabilities: { web: true, downloads: false, ...(nativeHost ? { tv: nativeHost.tv === true, nativePlayer: true } : {}) },
   command: (action, args) => engine.command(action, args),
   onUpdate: fn => { listeners.add(fn); return () => listeners.delete(fn); },
   onAction: fn => { actions.add(fn); return () => actions.delete(fn); },

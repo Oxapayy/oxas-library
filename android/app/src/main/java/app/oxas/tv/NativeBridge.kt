@@ -1,5 +1,6 @@
 package app.oxas.tv
 
+import android.content.Context
 import android.content.Intent
 import android.os.Handler
 import android.os.Looper
@@ -9,12 +10,12 @@ import android.webkit.WebView
 import androidx.activity.ComponentActivity
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.IOException
 import java.net.HttpURLConnection
-import java.net.Inet4Address
-import java.net.Inet6Address
 import java.net.InetAddress
 import java.net.URL
+import java.util.UUID
 import java.util.concurrent.Executors
 
 /**
@@ -24,6 +25,7 @@ import java.util.concurrent.Executors
  *   plain HTTP allowed). Redirects are returned to the page, which applies the same address
  *   policy as the desktop app before following them.
  * - `play` opens the native player; its progress comes back through [playbackEvent].
+ *   When Android restarted only the player, reports wait until the library page is back.
  */
 class NativeBridge private constructor(private val activity: ComponentActivity, private val web: WebView) {
     private val pool = Executors.newFixedThreadPool(6)
@@ -44,9 +46,28 @@ class NativeBridge private constructor(private val activity: ComponentActivity, 
             if (current?.web === web) { current?.pool?.shutdownNow(); current = null }
         }
 
+        private const val REPORTS = "playback-reports"
+
         /** Reports playback position from the native player to the library (resume and sync). */
-        fun playbackEvent(event: JSONObject) {
-            current?.evaluate("window.__oxaPlayback && window.__oxaPlayback($event)")
+        fun playbackEvent(context: Context, event: JSONObject) {
+            val bridge = current
+            if (bridge != null) { bridge.evaluate("window.__oxaPlayback && window.__oxaPlayback($event)"); return }
+            // No library page (Android restarted only the player): keep the latest report per title.
+            val reports = context.getSharedPreferences(REPORTS, Context.MODE_PRIVATE)
+            val id = event.optString("id").takeIf { it.isNotEmpty() } ?: return
+            val stored = reports.getString(id, null)?.let { runCatching { JSONObject(it) }.getOrNull() }
+            if (stored?.optBoolean("ended") == true && !event.optBoolean("ended")) return
+            reports.edit().putString(id, event.toString()).apply()
+        }
+
+        /** Sends the reports kept while the library page was gone, once it has loaded again. */
+        fun replayPending(context: Context) {
+            val bridge = current ?: return
+            val reports = context.getSharedPreferences(REPORTS, Context.MODE_PRIVATE)
+            val events = reports.all.values.mapNotNull { (it as? String)?.let { raw -> runCatching { JSONObject(raw) }.getOrNull() } }
+            if (events.isEmpty()) return
+            reports.edit().clear().apply()
+            for (event in events) bridge.evaluate("window.__oxaPlayback && window.__oxaPlayback(${event.put("replayed", true)})")
         }
     }
 
@@ -69,10 +90,33 @@ class NativeBridge private constructor(private val activity: ComponentActivity, 
         }
     }
 
+    /** Opens an https link (privacy policy, support pages) in the device's browser, if it has one. */
+    @JavascriptInterface
+    fun openExternal(url: String) {
+        if (!url.startsWith("https://")) return
+        main.post {
+            try {
+                activity.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            } catch (_: Exception) { /* No browser on this device (common on TVs). */ }
+        }
+    }
+
     @JavascriptInterface
     fun play(playback: String) {
+        val details = try { JSONObject(playback) } catch (_: Exception) { return }
+        // Subtitles go to a file: the text can be larger than an activity's launch data may be.
+        val caption = details.optString("captionText")
+        details.remove("captionText")
+        val folder = File(activity.cacheDir, "captions")
+        folder.listFiles()?.forEach { it.delete() }
+        if (caption.isNotEmpty()) try {
+            folder.mkdirs()
+            val file = File(folder, UUID.randomUUID().toString() + ".vtt")
+            file.writeText(caption)
+            details.put("captionFile", file.absolutePath)
+        } catch (_: Exception) { /* Play without subtitles. */ }
         main.post {
-            activity.startActivity(Intent(activity, PlayerActivity::class.java).putExtra(PlayerActivity.EXTRA, playback))
+            activity.startActivity(Intent(activity, PlayerActivity::class.java).putExtra(PlayerActivity.EXTRA, details.toString()))
         }
     }
 
@@ -85,8 +129,8 @@ class NativeBridge private constructor(private val activity: ComponentActivity, 
         val url = URL(raw)
         if (url.protocol != "http" && url.protocol != "https") throw IOException("Unsupported address")
         val addresses = InetAddress.getAllByName(url.host)
-        if (addresses.isEmpty() || addresses.any { it.hostAddress == "169.254.169.254" }) throw DisallowedAddress()
-        if (options.optBoolean("publicOnly") && addresses.any { !isPublic(it) }) throw DisallowedAddress()
+        if (addresses.isEmpty() || addresses.any { NetworkPolicy.isMetadataService(it) }) throw DisallowedAddress()
+        if (options.optBoolean("publicOnly") && addresses.any { !NetworkPolicy.isPublic(it) }) throw DisallowedAddress()
 
         val connection = url.openConnection() as HttpURLConnection
         connection.instanceFollowRedirects = false
@@ -138,18 +182,5 @@ class NativeBridge private constructor(private val activity: ComponentActivity, 
             }
             return out.toByteArray()
         }
-    }
-
-    private fun isPublic(address: InetAddress): Boolean {
-        if (address.isAnyLocalAddress || address.isLoopbackAddress || address.isLinkLocalAddress ||
-            address.isSiteLocalAddress || address.isMulticastAddress) return false
-        val b = address.address
-        if (address is Inet4Address) {
-            val first = b[0].toInt() and 0xff
-            val second = b[1].toInt() and 0xff
-            if (first == 0 || first >= 224 || (first == 100 && second in 64..127) || (first == 198 && second in 18..19)) return false
-        }
-        if (address is Inet6Address && ((b[0].toInt() and 0xfe) == 0xfc)) return false   // unique local fc00::/7
-        return true
     }
 }
