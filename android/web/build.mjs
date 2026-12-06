@@ -77,7 +77,15 @@ async function buildTarget(name) {
   await copyFile(path.join(root, "web/src/web.css"), path.join(out, "web.css"));
   await copyFile(path.join(here, t.css), path.join(out, t.css));
   await copyFile(path.join(root, "Resources/Assets.xcassets/AppIcon.appiconset/Icon.png"), path.join(out, "icon.png"));
-  await copyFile(path.join(root, "desktop/assets/THIRD-PARTY-NOTICES.txt"), path.join(out, "THIRD-PARTY-NOTICES.txt"));
+  // The desktop's dependency notices, plus the web-client packages bundled here: the hash used for
+  // stable identities, and on TV the QR code generator for signing in with a phone.
+  let notices = await readFile(path.join(root, "desktop/assets/THIRD-PARTY-NOTICES.txt"), "utf8");
+  for (const pkg of ["@noble/hashes", ...(name === "tv" ? ["uqr"] : [])]) {
+    const dir = path.join(root, "web/node_modules", pkg);
+    const { version } = JSON.parse(await readFile(path.join(dir, "package.json"), "utf8"));
+    notices += `\n\n${pkg} ${version} — LICENSE\n\n` + (await readFile(path.join(dir, "LICENSE"), "utf8")).replace(/\r\n/g, "\n");
+  }
+  await writeFile(path.join(out, "THIRD-PARTY-NOTICES.txt"), notices);
   console.log(`Built the ${name} interface ${version}${url ? " with account sync" : " in guest mode"}.`);
 }
 

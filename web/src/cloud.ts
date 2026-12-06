@@ -132,6 +132,9 @@ export class BrowserCloud {
       },
     );
   }
+  get configured() {
+    return CLOUD_CONFIGURED;
+  }
   private get matchingScope() {
     return (
       typeof this.identity?.id === "string" &&
@@ -344,6 +347,32 @@ export class BrowserCloud {
     }
     throw Error("Unsupported account operation.");
   }
+  // Signs in with the one-time token a phone approved for this device (see
+  // device-link.ts). `unseal` opens the sync key the phone sent, when it sent one.
+  async linkSignIn(
+    tokenHash: string,
+    includeGuest: boolean,
+    unseal?: (owner: string) => Promise<{ key: Uint8Array; generation: string }>,
+  ) {
+    await this.bootPromise;
+    if (!CLOUD_CONFIGURED)
+      throw Error("Account services are not configured in this build.");
+    await this.disk.flushPending();
+    const { data, error } = await (
+      await this.api()
+    ).auth.verifyOtp({ token_hash: tokenHash, type: "email" });
+    if (error || !data?.user)
+      throw Error(
+        "The sign-in from your phone could not be completed. Show a new code and try again.",
+      );
+    let transferred: { key: Uint8Array; generation: string } | undefined;
+    try {
+      transferred = await unseal?.(data.user.id);
+    } catch {
+      /* Without the key only older encrypted connections stay unreadable. */
+    }
+    return this.attach(data.user, "", includeGuest, transferred);
+  }
   async finishWrap(password?: string) {
     const replacement = this.disk.read("pending-wrap", null);
     if (!replacement || replacement.user_id !== this.identity?.id) return;
@@ -371,7 +400,12 @@ export class BrowserCloud {
     this.cache();
     this.disk.write("pending-wrap", null);
   }
-  async attach(user: any, password: string, includeGuest = false) {
+  async attach(
+    user: any,
+    password: string,
+    includeGuest = false,
+    transferred?: { key: Uint8Array; generation: string },
+  ) {
     if (!user) throw Error("Sign-in did not return an account.");
     const epoch = ++this.epoch;
     this.transitioning = true;
@@ -405,7 +439,15 @@ export class BrowserCloud {
         cached.key
       )
         key = fromBase64(cached.key);
-      if (!key) {
+      // A key another device sent (device link) counts only for the current settings.
+      if (
+        !key &&
+        transferred?.key.length === 32 &&
+        transferred.generation.toUpperCase() ===
+          settings.generation.toUpperCase()
+      )
+        key = transferred.key;
+      if (!key && password) {
         try {
           key = await unlockVault(settings, password);
         } catch {
