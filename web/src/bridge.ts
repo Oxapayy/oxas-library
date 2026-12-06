@@ -2,6 +2,7 @@ import { BrowserDisk } from './storage';
 // The web app ships the same client as the desktop release it was built with.
 declare const __OXA_VERSION__: string;
 import { BrowserCloud } from './cloud';
+import { DeviceLink } from './device-link';
 import { libraryView, mergeMedia } from '../../desktop/src/library-view';
 import { kinds, uuid, hash, cloudKey, appleNow, bounded, ordered, nextEpisode, episodeChanges, forgetHistory, restoreSynced, syncedMatch, type Media, type Source, type Credentials } from '../../desktop/src/model';
 import { episodeRef, lookupMarkers, mergeMarkers, rankChoices, MAX_SERVER_ATTEMPTS } from '../../desktop/src/markers';
@@ -45,6 +46,8 @@ const superseded = { superseded: true };
 class BrowserEngine {
   disk = new BrowserDisk('oxa-web-v1', () => this.changed());
   cloud = new BrowserCloud(this.disk, () => this.switched(), () => this.invalidate());
+  // Signing in on a TV with a phone (the TV shows a QR code, the phone approves it).
+  link = new DeviceLink(this.cloud);
   initializing = true;
   loadingMessage = 'Connecting your library…';
   fatal = '';
@@ -463,6 +466,16 @@ class BrowserEngine {
       }
       case 'welcome': this.disk.write('ui', { ...this.disk.read('ui', {}), hideWelcome: !!args.hide }); await this.disk.flushPending(); return true;
       case 'account': { const result = await this.cloud.auth(String(args.action), args); await this.ensureDefault(); this.invalidate(); this.refreshMissing(); return result; }
+      case 'link.start': return this.link.start(String(args.device || 'TV'));
+      case 'link.poll': {
+        const result = await this.link.poll(args.includeGuest !== false);
+        if (result.status === 'signedIn') { await this.ensureDefault(); this.invalidate(); this.refreshMissing(); }
+        return result;
+      }
+      case 'link.cancel': await this.link.cancel(); return true;
+      case 'link.lookup': return this.link.lookup(args.code);
+      case 'link.approve': return this.link.approve(args.code, args.tvKey);
+      case 'link.decline': return this.link.decline(args.code);
       case 'signout': await this.cloud.signout(); await this.ensureDefault(); this.invalidate(); this.refreshMissing(); return this.view();
       case 'sync': await this.cloud.sync(); this.invalidate(); this.refreshMissing(); return this.view();
       case 'deleteAccount': await this.cloud.deleteAccount(String(args.password || '')); await this.ensureDefault(); this.invalidate(); this.refreshMissing(); return this.view();
